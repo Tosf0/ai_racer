@@ -1,0 +1,22 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+
+# Training output - modely, záznamy běhů, TensorBoard
+models/
+logs/
+train_*.txt
+
+# Frontend
+frontend/node_modules/
+frontend/dist/
+
+# Editor / system
+.vscode/*
+!.vscode/extensions.json
+.idea/
+.DS_Store
+Thumbs.db
+
+.env

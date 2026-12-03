@@ -1,0 +1,169 @@
+"""Běhy tréninku - čte models/<běh>/events.jsonl průběžně (jen nově připsané řádky).
+
+Starší běhy bez events.jsonl se při prvním načtení samy převedou (migrate_logs.py), pokud už neběží.
+"""
+from __future__ import annotations
+
+import json
+import threading
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+from ..paths import MODELS
+from racer.runlog import EVENTS_FILE, RunState, parse_ts, read_events
+
+
+@dataclass
+class _Entry:
+    state: RunState
+    offset: int = 0
+    size: int = 0
+
+
+class RunStore:
+    MIN_REFRESH_S = 1.0
+
+    def __init__(self, models_dir: Path = MODELS):
+        self.dir = models_dir
+        self.lock = threading.Lock()
+        self.entries: dict[str, _Entry] = {}
+        self.legacy: dict[str, dict] = {}  # starý formát, ještě běží -> jen základní info
+        self.version = 0
+        self._last = 0.0
+
+    def refresh(self, force: bool = False) -> int:
+        """Dočte nové události všech běhů. Vrací verzi (zvýší se, když se cokoli změnilo)."""
+        with self.lock:
+            if not force and time.time() - self._last < self.MIN_REFRESH_S:
+                return self.version
+            self._last = time.time()
+            changed = False
+            seen = set()
+            for d in sorted(self.dir.iterdir()) if self.dir.exists() else []:
+                if not d.is_dir() or d.name.startswith("_"):
+                    continue
+                f = d / EVENTS_FILE
+                if not f.exists():
+                    changed |= self._legacy(d)
+                    if not f.exists():
+                        continue
+                seen.add(d.name)
+                self.legacy.pop(d.name, None)
+                size = f.stat().st_size
+                e = self.entries.get(d.name)
+                if e is None or size < e.offset:  # nový běh / soubor přepsaný (--overwrite, migrace)
+                    e = self.entries[d.name] = _Entry(RunState(d.name))
+                    changed = True
+                if size != e.size:
+                    events, e.offset = read_events(f, e.offset)
+                    for ev in events:
+                        e.state.apply(ev)
+                    e.size = size
+                    changed = True
+            for name in set(self.entries) - seen:
+                del self.entries[name]
+                changed = True
+            # stav "running" -> "stopped" se mění i bez nových událostí (vypršení)
+            statuses = tuple((n, e.state.status()) for n, e in self.entries.items())
+            if changed or statuses != getattr(self, "_statuses", None):
+                self._statuses = statuses
+                self.version += 1
+            return self.version
+
+    def _legacy(self, d: Path) -> bool:
+        """Starý běh: převést, pokud doběhl. Vrací True, když se něco změnilo."""
+        if not (d / "run_info.json").exists():
+            return False
+        import migrate_logs
+        tb = migrate_logs.latest_tb_dir(d.name)
+        if migrate_logs.is_running_legacy(d, tb):
+            if d.name not in self.legacy:
+                self.legacy[d.name] = json.loads((d / "run_info.json").read_text())
+                return True
+            return False
+        try:
+            migrate_logs.migrate(d)
+        except Exception as ex:  # rozbitý starý běh nesmí shodit server
+            print(f"Převod běhu {d.name} selhal: {ex}")
+        return True
+
+    def get(self, name: str) -> RunState:
+        self.refresh()
+        e = self.entries.get(name)
+        if e is None:
+            raise ValueError(f"Neznámý běh: {name}")
+        return e.state
+
+    def states(self) -> list[RunState]:
+        self.refresh()
+        return [e.state for e in self.entries.values()]
+
+    def summaries(self) -> list[dict]:
+        self.refresh()
+        out = [summary(e.state) for e in self.entries.values()]
+        out += [legacy_summary(n, info) for n, info in self.legacy.items()]
+        return sorted(out, key=lambda r: r["name"])
+
+
+def _last(series: list | None, default=None):
+    return series[-1][1] if series else default
+
+
+def summary(st: RunState) -> dict:
+    cfg = st.config
+    tr = cfg.get("tracks", {})
+    heldout = tr.get("heldout", [])
+    tracks = tr.get("eval", []) + heldout
+    status = st.status()
+    total = cfg.get("training", {}).get("total_steps") or 0
+    fps = _last(st.metrics.get("time/fps"), 0) or 0
+    started = parse_ts(st.started) if st.started else None
+    last = parse_ts(st.last_ts) if st.last_ts else None
+    elapsed = st.finished.get("elapsed_s") if st.finished and st.finished.get("elapsed_s") else (
+        (last - started) if started and last else None)
+    last_eval = st.evals[-1] if st.evals else None
+    return {
+        "name": st.name,
+        "status": status,
+        "step": st.step,
+        "total_steps": total,
+        "fps": fps,
+        "eta_s": (total - st.step) / fps if status == "running" and fps > 0 else None,
+        "elapsed_s": elapsed,
+        "started": st.started,
+        "updated": st.last_ts,
+        "corner_markers": cfg.get("env", {}).get("corner_markers", True),
+        "grip": cfg.get("env", {}).get("grip", 1.0),
+        "n_envs": cfg.get("training", {}).get("n_envs"),
+        "train_tracks": tr.get("train", []),
+        "tracks": tracks,
+        "heldout": heldout,
+        "best": st.best_laps(),
+        "last_eval": {"step": last_eval["step"], "tracks": last_eval["tracks"]} if last_eval else None,
+        "n_evals": len(st.evals),
+        "models": [m for m in ("best_model", "final_model") if (MODELS / st.name / f"{m}.zip").exists()],
+        "error": (st.finished or {}).get("error"),
+        "migrated": st.migrated,
+        "legacy": False,
+    }
+
+
+def legacy_summary(name: str, info: dict) -> dict:
+    """Běh ve starém formátu, který ještě běží - podrobnosti budou až po jeho převodu."""
+    heldout = info.get("heldout_tracks", [])
+    return {
+        "name": name, "status": "running", "step": 0, "total_steps": info.get("total_steps", 0), "fps": 0,
+        "eta_s": None, "elapsed_s": None, "started": None, "updated": None,
+        "corner_markers": info.get("corner_markers", True), "grip": info.get("grip", 1.0),
+        "n_envs": info.get("n_envs"), "train_tracks": info.get("tracks", []),
+        "tracks": info.get("eval_tracks", []) + heldout, "heldout": heldout, "best": {}, "last_eval": None,
+        "n_evals": 0, "models": [], "error": None, "migrated": False, "legacy": True,
+    }
+
+
+def downsample(points: list, n: int = 400) -> list:
+    if len(points) <= n:
+        return points
+    step = (len(points) - 1) / (n - 1)
+    return [points[round(i * step)] for i in range(n)]
