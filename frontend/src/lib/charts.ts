@@ -12,5 +12,5 @@ export function setupCharts() {
   Chart.defaults.borderColor = INK.grid
 }
 
-/** Skryté skupiny (běhy) - stránka je poskytne přes provide(), bloky skryjí jejich řady a řádky. */
+/** Hidden groups (runs) - the page provides them via provide(), blocks hide their series and rows. */
 export const HIDDEN_GROUPS: InjectionKey<Ref<Set<string>>> = Symbol('hiddenGroups')

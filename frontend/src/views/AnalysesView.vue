@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /**
- * Analýzy: katalog úloh typu "analysis" z backendu, formulář z jejich schématu, spuštění a výsledek.
- * Nová analýza na backendu se tu objeví sama - nic se tu nepřidává.
+ * Analyses: catalogue of "analysis" tasks from the backend, a form from their schema, start and result.
+ * A new analysis on the backend shows up here by itself - nothing is added here.
  */
 import { computed, onMounted, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -26,7 +26,7 @@ const task = computed(() => tasks.value.find((t) => t.id === taskId.value))
 const history = computed(() => live.jobs.filter((j) => j.task === taskId.value).slice(0, 15))
 const busy = computed(() => job.value?.status === 'queued' || job.value?.status === 'running')
 
-/** Parametry z adresy (?run=...&track=...) -> formulář. Pole jako opakovaný parametr (?runs=a&runs=b). */
+/** Parameters from the URL (?run=...&track=...) -> form. Arrays as a repeated parameter (?runs=a&runs=b). */
 function paramsFromQuery(t: TaskInfo) {
   const out: Record<string, any> = {}
   for (const [k, s] of Object.entries(t.params_schema.properties)) {
@@ -51,7 +51,7 @@ async function start() {
   }
 }
 
-/** Zobrazí job: běžící sleduje do konce, hotový načte výsledek. */
+/** Show a job: follows a running one to the end, loads the result of a finished one. */
 async function show(j: JobInfo) {
   job.value = j
   result.value = null
@@ -59,7 +59,7 @@ async function show(j: JobInfo) {
   try {
     if (j.status === 'queued' || j.status === 'running') j = await followJob(j.id, (u) => (job.value = u))
     if (j.status === 'done') result.value = await api.result(j.id)
-    else if (j.status === 'error') error.value = j.error ?? 'Úloha selhala.'
+    else if (j.status === 'error') error.value = j.error ?? 'The task failed.'
   } catch (e) {
     error.value = errorText(e)
   }
@@ -69,10 +69,10 @@ function paramsText(j: JobInfo) {
   return Object.entries(j.params)
     .filter(([, v]) => !(Array.isArray(v) && !v.length))
     .map(([, v]) => (Array.isArray(v) ? v.join(', ') : typeof v === 'number' && v > 1e5 ? fmtSteps(v) : String(v)))
-    .join(' · ') || 'výchozí nastavení'
+    .join(' · ') || 'default settings'
 }
 
-const timeText = (j: JobInfo) => new Date(j.created * 1000).toLocaleTimeString('cs-CZ', { hour: '2-digit', minute: '2-digit' })
+const timeText = (j: JobInfo) => new Date(j.created * 1000).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })
 
 onMounted(async () => {
   try {
@@ -82,7 +82,7 @@ onMounted(async () => {
   }
 })
 
-// jiná analýza (nebo první načtení katalogu) -> nový formulář; ?go=1 rovnou spustí
+// another analysis (or the catalogue loaded for the first time) -> new form; ?go=1 starts it right away
 watch(task, (t, old) => {
   if (!t || t.id === old?.id) return
   params.value = paramsFromQuery(t)
@@ -91,7 +91,7 @@ watch(task, (t, old) => {
   error.value = ''
   if (route.query.go) {
     router.replace({ query: { ...route.query, go: undefined } })
-    setTimeout(start, 0) // až formulář doplní výchozí hodnoty
+    setTimeout(start, 0) // once the form has filled in the defaults
   }
 })
 </script>
@@ -99,7 +99,7 @@ watch(task, (t, old) => {
 <template>
   <section class="layout-aside">
     <aside class="card setup">
-      <h2>Analýzy</h2>
+      <h2>Analyses</h2>
       <div class="task-list">
         <button v-for="t in tasks" :key="t.id" class="task-item" :class="{ sel: t.id === taskId }"
           @click="router.push({ name: 'analyses', params: { task: t.id } })">
@@ -108,12 +108,12 @@ watch(task, (t, old) => {
         </button>
       </div>
       <template v-if="task">
-        <h3 class="section" style="margin-top: 6px">Nastavení</h3>
+        <h3 class="section" style="margin-top: 6px">Settings</h3>
         <ParamsForm :key="task.id" v-model="params" :schema="task.params_schema" />
-        <button class="btn-primary" :disabled="busy" @click="start">Spustit analýzu</button>
+        <button class="btn-primary" :disabled="busy" @click="start">Run analysis</button>
         <JobProgress :job="job" :error="error" />
         <template v-if="history.length">
-          <h3 class="section" style="margin-top: 6px">Poslední spuštění</h3>
+          <h3 class="section" style="margin-top: 6px">Recent runs</h3>
           <div class="job-history">
             <button v-for="j in history" :key="j.id" class="job-row" :class="{ sel: j.id === job?.id }" @click="show(j)">
               <span class="p">{{ timeText(j) }} · {{ paramsText(j) }}</span>
@@ -127,7 +127,7 @@ watch(task, (t, old) => {
     <div>
       <ResultView v-if="result" :result="result" />
       <div v-else class="card empty">
-        {{ busy ? 'Počítám…' : task ? 'Nastav parametry vlevo a spusť analýzu.' : 'Načítám katalog analýz…' }}
+        {{ busy ? 'Computing…' : task ? 'Set the parameters on the left and run the analysis.' : 'Loading the analysis catalogue…' }}
       </div>
     </div>
   </section>

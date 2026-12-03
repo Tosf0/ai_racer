@@ -1,8 +1,8 @@
 <script setup lang="ts">
 /**
- * Formulář parametrů úlohy vygenerovaný z JSON Schema (Pydantic model na backendu).
- * Podporuje: text, číslo (min/max), ano/ne, pevný výběr (x-options) a výběr z dat (x-source:
- * runs, tracks, race_entrants) - jednotlivě i jako seznam (pole).
+ * Task parameter form generated from JSON Schema (the Pydantic model on the backend).
+ * Supports: text, number (min/max), yes/no, fixed choice (x-options) and choice from data (x-source:
+ * runs, tracks, race_entrants) - single and as a list (array).
  */
 import { computed, onMounted, ref, watch } from 'vue'
 import { api } from '@/api/client'
@@ -30,11 +30,11 @@ function kindOf(s: ParamSchema): Kind {
   return 'text'
 }
 
-/** Výchozí hodnoty ze schématu (jen pro pole, která ještě hodnotu nemají). */
+/** Defaults from the schema (only for fields that don't have a value yet). */
 function fillDefaults() {
   for (const { key, s, kind } of fields.value) {
     if (model.value[key] !== undefined) continue
-    if (s.default !== undefined) model.value[key] = structuredClone(s.default)
+    if (s.default !== undefined) model.value[key] = JSON.parse(JSON.stringify(s.default)) // the schema is a reactive proxy - structuredClone can't clone it
     else if (kind === 'runs' || kind === 'entrants') model.value[key] = []
     else if (kind === 'run' && runNames.value.length) model.value[key] = runNames.value[runNames.value.length - 1]
   }

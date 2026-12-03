@@ -1,0 +1,28 @@
+# Hardware settings for training on THIS computer.
+#
+#   copy machine.example.toml machine.toml      (machine.toml is not in git - every computer has its own)
+#
+# Without machine.toml, train.py estimates the values from the CPU thread count (see racer/machine.py).
+# Any key left out keeps its automatic value. To find the best values for a new computer:
+#   python bench_speed.py          (~5 min, prints the content of this file at the end)
+# Another file: environment variable RACER_MACHINE=path\to\file.toml, or train.py --machine path.toml
+
+[resources]
+# Parallel simulations (each one is a light process, ~70 MB RAM). Automatic: 1.75x the CPU thread count.
+# Measured on 16 threads: 8 -> 7 800, 14 -> 9 800, 28 -> 11 500 steps/s.
+# Note: one learning batch = 512 x n_envs steps, so this also slightly changes how the agent learns.
+n_envs = 28
+
+# "cpu" or "cuda". The network is small, the GPU was not faster (data has to be copied to the card).
+device = "cpu"
+
+# Threads for the network computation. Automatic: half the CPU threads, at most 8.
+# Measured on 16 threads: 8 was fastest, 12 already slower.
+torch_threads = 8
+
+# "normal", "below_normal" or "idle". When training on a computer you are working on at the same time,
+# use "below_normal" - training then only uses CPU time that other programs leave free.
+priority = "normal"
+
+# Train only on the last N CPU threads (0 = all). The rest stays free for other work.
+cpu_cores = 0

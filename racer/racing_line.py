@@ -1,16 +1,16 @@
-"""Ideální stopa a rychlostní profil podle fyziky auta (pro Autopilot Pro).
+"""Racing line and speed profile from the car physics (for Autopilot Pro).
 
-1. Ideální stopa = stopa s nejmenším zakřivením v hranicích trati ("minimum curvature").
-   Každý bod středové čáry se smí posunout do strany o alpha_i (v mezích šířky trati minus odstup
-   od okraje). Hledáme posuny, které minimalizují součet druhých diferencí bodů (~ zakřivení^2).
-   Je to kvadratická úloha s mezemi - řešíme ji zrychleným projektovaným gradientem (FISTA).
+1. Racing line = the line with the least curvature within the track limits ("minimum curvature").
+   Every centre line point may move sideways by alpha_i (within the track width minus a margin
+   from the edge). We look for offsets that minimise the sum of second differences of the points (~ curvature^2).
+   It is a quadratic problem with bounds - solved with an accelerated projected gradient (FISTA).
 
-2. Rychlostní profil s kruhem přilnavosti (tzv. g-g-v diagram):
-   - přilnavost pneumatik roste s přítlakem: a_max(v) = mu * grip * (g + downforce * v^2 / m)
-   - v zatáčce se část přilnavosti spotřebuje na boční zrychlení v^2 * k, na brzdění / zrychlení
-     zbývá jen sqrt(a_max^2 - (v^2 k)^2)
-   - zrychlení navíc omezuje motor (výkon, tažná síla), brzdění pomáhá odpor vzduchu
-   Dopředný průchod = jak rychle auto stihne zrychlit, zpětný = kde musí začít brzdit.
+2. Speed profile with the friction circle (the g-g-v diagram):
+   - tyre grip grows with downforce: a_max(v) = mu * grip * (g + downforce * v^2 / m)
+   - in a corner part of the grip is used by the lateral acceleration v^2 * k, for braking / accelerating
+     only sqrt(a_max^2 - (v^2 k)^2) is left
+   - acceleration is also limited by the engine (power, drive force), braking is helped by air drag
+   Forward pass = how fast the car can accelerate, backward pass = where it has to start braking.
 """
 from functools import lru_cache
 
@@ -19,30 +19,30 @@ import numpy as np
 from .car import G, CarParams
 from .track import Track, wrap_angle
 
-V_TOP = 110.0  # strop rychlosti [m/s]
+V_TOP = 110.0  # speed cap [m/s]
 
 
 def _d2(a):
-    """Druhá diference na uzavřené smyčce."""
+    """Second difference on a closed loop."""
     return np.roll(a, -1) - 2 * a + np.roll(a, 1)
 
 
 def _point_normals(track: Track) -> np.ndarray:
     t_pt = track.tangent + np.roll(track.tangent, 1, axis=0)
     t_pt /= np.linalg.norm(t_pt, axis=1, keepdims=True)
-    return np.stack([-t_pt[:, 1], t_pt[:, 0]], axis=1)  # doleva (stejně jako okraje v Track)
+    return np.stack([-t_pt[:, 1], t_pt[:, 0]], axis=1)  # to the left (same as the edges in Track)
 
 
 @lru_cache(maxsize=64)
 def min_curvature_offsets(track_name: str, edge_margin: float, iters: int = 30000) -> np.ndarray:
-    """Boční posun ideální stopy od středové čáry pro každý bod [m] (+ = doleva)."""
+    """Lateral offset of the racing line from the centre line for every point [m] (+ = left)."""
     from .env import load_track
     t = load_track(track_name)
     C, N = t.center, _point_normals(t)
     lo = np.minimum(-(t.w_right - edge_margin), 0.0)
     hi = np.maximum(t.w_left - edge_margin, 0.0)
     bx, by = _d2(C[:, 0]), _d2(C[:, 1])
-    step = 1.0 / 32.0  # 1/L, L = 2 * max vlastní číslo (D2 * D2) = 2 * 16
+    step = 1.0 / 32.0  # 1/L, L = 2 * max eigenvalue of (D2 * D2) = 2 * 16
     alpha = np.zeros(t.n)
     y = alpha.copy()
     tk = 1.0
@@ -62,25 +62,25 @@ def min_curvature_offsets(track_name: str, edge_margin: float, iters: int = 3000
 
 def ggv_speed_profile(kappa: np.ndarray, ds: np.ndarray, p: CarParams, grip: float = 1.0,
                       margin: float = 0.97) -> np.ndarray:
-    """Max. rychlost v každém bodě [m/s] při využití `margin` přilnavosti (kruh přilnavosti + motor)."""
+    """Max. speed at every point [m/s] using `margin` of the grip (friction circle + engine)."""
     n = len(kappa)
     mu = p.mu * grip * margin
     k = np.abs(kappa)
     a_max = lambda v: mu * (G + p.downforce * v * v / p.mass)
-    crit = mu * p.downforce / p.mass  # zatáčky mírnější než tohle jdou na plný plyn
+    crit = mu * p.downforce / p.mass  # corners gentler than this are flat out
     v = np.full(n, V_TOP)
     m = k > crit
     v[m] = np.minimum(V_TOP, np.sqrt(mu * G / (k[m] - crit)))
     brake_max = p.max_brake_force / p.mass
-    for _ in range(2):  # smyčka -> dvakrát, ať se omezení propíšou přes start/cíl
-        for i in range(n):  # zrychlování
+    for _ in range(2):  # a loop -> twice, so the limits carry over the start/finish line
+        for i in range(n):  # accelerating
             j = (i + 1) % n
             vi = v[i]
             rem = np.sqrt(max(a_max(vi) ** 2 - (vi * vi * k[i]) ** 2, 0.0))
             drive = min(p.max_drive_force, p.power_kw * 1000 / max(vi, 1.0)) / p.mass
             a = min(drive, rem) - (p.drag * vi * vi + p.rolling) / p.mass
             v[j] = min(v[j], np.sqrt(max(vi * vi + 2 * a * ds[i], 0.0)))
-        for i in range(n - 1, -1, -1):  # brzdění (odzadu)
+        for i in range(n - 1, -1, -1):  # braking (backwards)
             j = (i + 1) % n
             vj = v[j]
             rem = np.sqrt(max(a_max(vj) ** 2 - (vj * vj * k[j]) ** 2, 0.0))
@@ -90,7 +90,7 @@ def ggv_speed_profile(kappa: np.ndarray, ds: np.ndarray, p: CarParams, grip: flo
 
 
 class RacingLine:
-    """Ideální stopa trati + rychlost v každém jejím bodě."""
+    """The racing line of a track + the speed at every point of it."""
 
     def __init__(self, track: Track, params: CarParams, grip: float = 1.0, margin: float = 0.97,
                  edge_margin: float | None = None):
@@ -108,16 +108,16 @@ class RacingLine:
         self.length = float(self.seg_len.sum())
         dh = wrap_angle(self.heading - np.roll(self.heading, 1))
         k = dh / (0.5 * (self.seg_len + np.roll(self.seg_len, 1)))
-        self.curvature = (np.roll(k, 1) + k + np.roll(k, -1)) / 3  # lehké vyhlazení
+        self.curvature = (np.roll(k, 1) + k + np.roll(k, -1)) / 3  # light smoothing
         self.speed = ggv_speed_profile(self.curvature, self.seg_len, params, grip, margin)
 
     def lap_time(self) -> float:
-        """Teoretický čas letmého kola po ideální stopě [s]."""
+        """Theoretical flying lap time on the racing line [s]."""
         v_mid = 0.5 * (self.speed + np.roll(self.speed, -1))
         return float(np.sum(self.seg_len / np.maximum(v_mid, 0.5)))
 
     def project(self, p, hint: int | None = None) -> tuple[int, float]:
-        """Nejbližší bod ideální stopy -> (index úseku, vzdálenost po stopě)."""
+        """Nearest point of the racing line -> (segment index, distance along the line)."""
         idx = np.arange(self.n) if hint is None else (hint + np.arange(-10, 40)) % self.n
         a, d, L = self.points[idx], self.tangent[idx], self.seg_len[idx]
         rel = p - a
@@ -125,7 +125,7 @@ class RacingLine:
         diff = rel - d * t[:, None]
         dist2 = np.einsum("ij,ij->i", diff, diff)
         k = int(np.argmin(dist2))
-        if hint is not None and dist2[k] > 30.0 ** 2:  # auto je jinde (restart) -> hledat všude
+        if hint is not None and dist2[k] > 30.0 ** 2:  # the car is somewhere else (restart) -> search everywhere
             return self.project(p, None)
         i = int(idx[k])
         return i, float(self.s[i] + t[k])

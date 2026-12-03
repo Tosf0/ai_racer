@@ -1,2 +1,2 @@
-"""AI Racer - backend dashboardu (FastAPI). Spuštění: .venv/Scripts/python.exe -m backend"""
-from . import paths  # noqa: F401  (kořen projektu do sys.path -> balíček racer)
+"""AI Racer - dashboard backend (FastAPI). Run: .venv/Scripts/python.exe -m backend"""
+from . import paths  # noqa: F401  (project root into sys.path -> the racer package)

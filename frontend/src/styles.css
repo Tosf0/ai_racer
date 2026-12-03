@@ -27,7 +27,7 @@ h2 { font-size: 15px; font-weight: 600; margin: 0 0 12px; }
 h3.section { font-size: 12px; margin: 0 0 8px; color: var(--text-2); font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; }
 code { background: var(--surface-2); padding: 1px 5px; border-radius: 4px; }
 
-/* ---------- horní lišta ---------- */
+/* ---------- top bar ---------- */
 .topbar {
   position: sticky; top: 0; z-index: 10;
   display: flex; align-items: center; gap: 24px; flex-wrap: wrap;
@@ -51,7 +51,7 @@ main { padding: 20px; max-width: 1600px; margin: 0 auto; }
 .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 16px; }
 .empty { color: var(--text-2); padding: 24px; text-align: center; }
 
-/* ---------- filtr ---------- */
+/* ---------- filter ---------- */
 .filter-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
 .filter-row .label { color: var(--text-2); font-size: 12px; text-transform: uppercase; letter-spacing: 0.08em; }
 .chips { display: flex; gap: 8px; flex-wrap: wrap; }
@@ -60,7 +60,7 @@ main { padding: 20px; max-width: 1600px; margin: 0 auto; }
 .chip.off { color: var(--text-2); opacity: 0.55; }
 .chip.off .sw { background: transparent !important; box-shadow: inset 0 0 0 2px var(--text-2); }
 
-/* ---------- karty běhů ---------- */
+/* ---------- run cards ---------- */
 .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 16px; margin-bottom: 16px; }
 .run-card { display: flex; flex-direction: column; gap: 12px; border-top: 3px solid var(--run-color, var(--text-2)); }
 .run-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
@@ -92,7 +92,7 @@ main { padding: 20px; max-width: 1600px; margin: 0 auto; }
 .delta.bad { color: var(--critical); }
 .run-error { font-size: 12px; color: var(--critical); white-space: pre-wrap; max-height: 80px; overflow: auto; }
 
-/* ---------- bloky výsledků ---------- */
+/* ---------- result blocks ---------- */
 .result-head { margin: 4px 0 14px; }
 .result-head .title { font-weight: 700; font-size: 18px; }
 .result-head .sub { color: var(--text-2); font-size: 13px; margin-top: 2px; }
@@ -107,18 +107,18 @@ main { padding: 20px; max-width: 1600px; margin: 0 auto; }
 .note { padding: 10px 14px; border-radius: 8px; background: var(--surface-2); border-left: 3px solid var(--series-1); }
 .note.warning { border-color: var(--warning); }
 .note.error { border-color: var(--critical); }
-.bar-row { display: grid; grid-template-columns: minmax(0, 1fr) 90px 28px; align-items: center; gap: 8px; font-size: 12px; padding: 3px 0; }
+.bar-row { display: grid; grid-template-columns: minmax(0, 1fr) 90px minmax(28px, auto); align-items: center; gap: 8px; font-size: 12px; padding: 3px 0; }
 .bar-row .cbar { height: 8px; border-radius: 0 4px 4px 0; background: var(--critical); }
 .bar-row .n { text-align: right; font-variant-numeric: tabular-nums; }
 
-/* ---------- tabulka ---------- */
+/* ---------- table ---------- */
 details.block-card summary { cursor: pointer; font-weight: 600; }
 .table-wrap { overflow-x: auto; margin-top: 12px; }
 table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
 th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--grid); white-space: nowrap; }
 th { color: var(--text-2); font-weight: 500; font-size: 12px; }
 
-/* ---------- formuláře ---------- */
+/* ---------- forms ---------- */
 .layout-aside { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 16px; align-items: start; }
 .setup { display: flex; flex-direction: column; gap: 14px; }
 .field { display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: var(--text-2); flex: 1; }
@@ -139,7 +139,7 @@ select, input[type=number], input[type=text] { background: var(--surface-2); col
 .toggles { display: flex; flex-direction: column; gap: 8px; font-size: 13px; }
 .toggles label { display: flex; gap: 8px; align-items: center; cursor: pointer; }
 
-/* ---------- úlohy a joby ---------- */
+/* ---------- tasks and jobs ---------- */
 .task-list { display: flex; flex-direction: column; gap: 6px; }
 .task-item { text-align: left; background: var(--surface-2); border: 1px solid transparent; color: var(--text); border-radius: 8px; padding: 10px 12px; font: inherit; cursor: pointer; }
 .task-item.sel { border-color: var(--accent); }
@@ -153,7 +153,7 @@ select, input[type=number], input[type=text] { background: var(--surface-2); col
 .job-row.sel { border-color: var(--text-2); }
 .job-row .p { color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-/* ---------- přehrávání (závod, vývoj) ---------- */
+/* ---------- replays (race, evolution) ---------- */
 .replay { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 16px; align-items: start; }
 .stage { display: flex; flex-direction: column; gap: 10px; padding: 12px; }
 .stage-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
@@ -206,3 +206,13 @@ select, input[type=number], input[type=text] { background: var(--surface-2); col
   .blocks, .cards { grid-template-columns: 1fr; }
   .run-meta { grid-template-columns: repeat(2, 1fr); }
 }
+
+/* Table cell colours (blocks.cell tone) - like F1 timing */
+.tone { font-weight: 600; font-variant-numeric: tabular-nums; }
+.tone-purple { color: #c77dff; }
+.tone-green { color: var(--good-text); }
+.tone-yellow { color: #f5d742; }
+.tone-good { color: var(--good-text); }
+.tone-bad { color: var(--critical); }
+.strike { text-decoration: line-through; }
+td .suffix { margin-left: 6px; font-size: 11px; color: var(--text-2); font-variant-numeric: tabular-nums; }

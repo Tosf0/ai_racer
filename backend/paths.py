@@ -1,4 +1,4 @@
-"""Cesty projektu. Importuj jako první - přidá kořen projektu do sys.path (balíček racer, migrate_logs)."""
+"""Project paths. Import first - adds the project root to sys.path (the racer package, migrate_logs)."""
 import sys
 from pathlib import Path
 

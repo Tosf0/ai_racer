@@ -1,41 +1,41 @@
 # AI Racer – backend (FastAPI)
 
 ```
-.venv\Scripts\python.exe -m backend          # http://localhost:8050 (+ otevře prohlížeč)
+.venv\Scripts\python.exe -m backend          # http://localhost:8050 (+ opens the browser)
 ```
 
-API dokumentace (živá, včetně vyzkoušení): http://localhost:8050/docs
+API documentation (live, with "try it out"): http://localhost:8050/docs
 
-Server jen čte, co zapisuje trénink (`models/<běh>/events.jsonl`), takže trénink nijak neovlivní.
-Analýzy a závody počítá ve 2 pracovních procesech s nízkou prioritou.
+The server only reads what training writes (`models/<run>/events.jsonl`), so it does not affect training
+in any way. Analyses and races are computed in 2 worker processes with low priority.
 
-## Struktura
+## Structure
 
-| Soubor | Co dělá |
+| File | What it does |
 |---|---|
-| `app.py` | endpointy, živý proud `/api/live`, servírování sestaveného frontendu |
-| `jobs.py` | **standard úloh**: registr `@task`, `JobManager` (fronta, procesy, průběh, zrušení) |
-| `blocks.py` | **standard výsledků**: typy bloků (`metrics`, `table`, `line_chart`, …) |
-| `tasks/` | jednotlivé úlohy – co jde spustit (analýzy, závod) |
-| `services/` | čtení běhů, tratě, modely, vytížení PC, referenční časy autopilotů |
+| `app.py` | endpoints, live stream `/api/live`, serving the built frontend |
+| `jobs.py` | **task standard**: `@task` registry, `JobManager` (queue, processes, progress, cancellation) |
+| `blocks.py` | **result standard**: block types (`metrics`, `table`, `line_chart`, …) |
+| `tasks/` | the individual tasks – what can be started (analyses, race) |
+| `services/` | reading runs, tracks, models, computer load, autopilot reference times |
 
-## Úlohy a joby
+## Tasks and jobs
 
-**Úloha** (task) = typ práce s parametry. Má `kind`: `analysis` | `race` | `training` (připraveno, zatím nepoužito).
-**Job** = jedno spuštění úlohy: `queued → running → done | error | cancelled`, průběh 0–1, zpráva, výsledek.
+**Task** = a type of work with parameters. It has a `kind`: `analysis` | `race` | `training` (prepared, not used yet).
+**Job** = one run of a task: `queued → running → done | error | cancelled`, progress 0–1, message, result.
 
 ```
-GET    /api/tasks?kind=analysis      katalog: id, název, popis, JSON Schema parametrů
-POST   /api/tasks/{task}/jobs        spustit (tělo = parametry) -> job
-GET    /api/jobs/{id}                stav
-GET    /api/jobs/{id}/stream         průběh živě (SSE, událost "job"), končí s jobem
-GET    /api/jobs/{id}/result         výsledek: {title, subtitle, blocks: [...]}
-DELETE /api/jobs/{id}                zrušit (běžící skončí při nejbližším ctx.progress())
+GET    /api/tasks?kind=analysis      catalogue: id, title, description, JSON Schema of the parameters
+POST   /api/tasks/{task}/jobs        start (body = parameters) -> job
+GET    /api/jobs/{id}                status
+GET    /api/jobs/{id}/stream         live progress (SSE, event "job"), ends with the job
+GET    /api/jobs/{id}/result         result: {title, subtitle, blocks: [...]}
+DELETE /api/jobs/{id}                cancel (a running job ends at its next ctx.progress())
 ```
 
-### Nová analýza = jeden soubor
+### New analysis = one file
 
-`backend/tasks/muj_rozbor.py`:
+`backend/tasks/my_analysis.py`:
 
 ```python
 from pydantic import BaseModel, Field
@@ -43,72 +43,73 @@ from .. import blocks as B
 from ..jobs import TaskContext, task
 
 class Params(BaseModel):
-    run: str = Field(title="Běh", json_schema_extra={"x-source": "runs"})
-    laps: int = Field(3, ge=1, le=10, title="Počet kol")
+    run: str = Field(title="Run", json_schema_extra={"x-source": "runs"})
+    laps: int = Field(3, ge=1, le=10, title="Laps")
 
-@task("muj_rozbor", kind="analysis", title="Můj rozbor", description="Co to ukáže.", params=Params)
-def muj_rozbor(p: Params, ctx: TaskContext) -> dict:
+@task("my_analysis", kind="analysis", title="My analysis", description="What it shows.", params=Params)
+def my_analysis(p: Params, ctx: TaskContext) -> dict:
     for i in range(p.laps):
-        ctx.progress(i / p.laps, f"kolo {i + 1}")   # průběh + kontrola zrušení
-    return B.result("Můj rozbor", [
-        B.metrics([B.metric("Nejlepší kolo", 95.3, "lap")]),
-        B.line_chart("Rychlost", [B.series(p.run, [[0, 120], [100, 180]], group=p.run)],
-                     B.axis("vzdálenost [m]", "int"), B.axis("km/h", "int")),
+        ctx.progress(i / p.laps, f"lap {i + 1}")   # progress + cancellation check
+    return B.result("My analysis", [
+        B.metrics([B.metric("Best lap", 95.3, "lap")]),
+        B.line_chart("Speed", [B.series(p.run, [[0, 120], [100, 180]], group=p.run)],
+                     B.axis("distance [m]", "int"), B.axis("km/h", "int")),
     ])
 ```
 
-…a přidat import do `backend/tasks/__init__.py`. Frontend ji sám ukáže v záložce **Analýzy**,
-z `Params` vygeneruje formulář a výsledek vykreslí. Ve frontendu se nic nemění, pokud analýza
-používá existující typy bloků.
+…and add its import to `backend/tasks/__init__.py`. The frontend shows it in the **Analyses** tab by itself,
+generates the form from `Params` and renders the result. Nothing changes in the frontend as long as the
+analysis uses existing block types.
 
-- `executor="process"` (výchozí) – běží v pracovním procesu; vhodné na simulace.
-- `executor="inline"` – běží ve vlákně serveru; jen pro rychlé čtení dat serveru (`state.runs`).
-- `ctx.shared["refs"]` – referenční časy autopilotů.
-- Chyba pro uživatele: `raise ValueError("srozumitelná zpráva")`.
+- `executor="process"` (default) – runs in a worker process; suitable for simulations.
+- `executor="inline"` – runs in a server thread; only for quick reads of server data (`state.runs`).
+- `ctx.shared["refs"]` – autopilot reference times.
+- An error for the user: `raise ValueError("an understandable message")`.
 
-### Rozšíření JSON Schema pro formulář
+### JSON Schema extensions for the form
 
-| `json_schema_extra` | Formulář |
+| `json_schema_extra` | Form |
 |---|---|
-| `{"x-source": "runs"}` | výběr běhu (u `list[str]` zaškrtávací seznam) |
-| `{"x-source": "tracks"}` | výběr trati |
-| `{"x-source": "race_entrants"}` | jezdci (autopiloti + modely) |
-| `{"x-options": [{"value": 1.0, "label": "Sucho"}, …]}` | pevný výběr s popisky |
+| `{"x-source": "runs"}` | run picker (a checkbox list for `list[str]`) |
+| `{"x-source": "tracks"}` | track picker |
+| `{"x-source": "race_entrants"}` | drivers (autopilots + models) |
+| `{"x-options": [{"value": 1.0, "label": "Dry"}, …]}` | fixed choice with labels |
 
-Čísla (`ge`/`le` → min/max), `bool` (zaškrtávátko) a text fungují samy.
+Numbers (`ge`/`le` → min/max), `bool` (checkbox) and text work by themselves.
 
-## Bloky výsledku
+## Result blocks
 
-Viz `blocks.py`. Data nenesou barvy, ale `color_key` (název běhu / `autopilot`), barvu přidělí
-frontend – jeden běh má všude stejnou barvu. `group` = název běhu → frontend umí skrýt vše, co k běhu patří.
+See `blocks.py`. Data carry no colours but a `color_key` (run name / `autopilot`); the frontend assigns the
+colour – a run has the same colour everywhere. `group` = run name → the frontend can hide everything that
+belongs to a run.
 
-| Typ | K čemu |
+| Type | Used for |
 |---|---|
-| `metrics` | dlaždice s čísly |
-| `table` | tabulka (buňka = hodnota, nebo `{"text", "muted"}`), volitelně sbalená |
-| `line_chart` | spojnicový graf, `None` v datech = mezera |
-| `bar_list` | vodorovné pruhy (např. kde auta vyjížděla) |
-| `note` | krátký text (`info` / `warning` / `error`) |
-| `lap_replay` | přehrávání testovacích kol (vývoj tréninku) |
-| `race_replay` | přehrávání závodu |
+| `metrics` | number tiles |
+| `table` | table (cell = a value, or `cell(value, tone="purple"|"green"|"yellow"|…, strike, suffix)`), optionally collapsed |
+| `line_chart` | line chart, `None` in the data = a gap |
+| `bar_list` | horizontal bars (e.g. where cars went off); `format` = "count" or a value format |
+| `note` | short text (`info` / `warning` / `error`) |
+| `lap_replay` | replay of test laps (training evolution) |
+| `race_replay` | race replay |
 
-Formáty hodnot: `lap`, `steps`, `duration`, `int`, `float`, `pct`, `delta`, `text`.
+Value formats: `lap`, `steps`, `duration`, `int`, `float`, `pct`, `delta`, `time`, `text`.
 
-## Běhy a živá data
+## Runs and live data
 
 ```
-GET /api/live                     SSE: system (2 s), runs / references / jobs (při změně)
-GET /api/runs                     souhrn všech běhů
-GET /api/runs/{run}               detail: nastavení, všechna vyhodnocení, zálohy
-GET /api/runs/{run}/events        surové události (?offset= -> jen nové)
-GET /api/runs/{run}/metrics       průběh metrik (?keys=time/fps,rollout/ep_rew_mean)
+GET /api/live                     SSE: system (2 s), runs / references / jobs (on change)
+GET /api/runs                     summary of all runs
+GET /api/runs/{run}               detail: settings, all evaluations, checkpoints
+GET /api/runs/{run}/events        raw events (?offset= -> only new ones)
+GET /api/runs/{run}/metrics       metric history (?keys=time/fps,rollout/ep_rew_mean)
 ```
 
-Formát záznamu běhu: `racer/runlog.py`. Starší běhy bez `events.jsonl` server při startu převede
-sám (`migrate_logs.py`), jakmile doběhnou.
+Run log format: `racer/runlog.py`. Older runs without `events.jsonl` are converted by the server at start
+(`migrate_logs.py`) once they have finished.
 
-## Do budoucna: spouštění tréninku
+## Future: launching training
 
-Stačí úloha `kind="training"`, která spustí `train.py` jako samostatný proces s nastavením z formuláře
-(celé nastavení běhu už je v `run_started.config`) a průběh hlásí z jeho `events.jsonl`.
-Zastavení = `DELETE /api/jobs/{id}`.
+A task with `kind="training"` is enough: it starts `train.py` as a separate process with the settings from
+the form (all run settings are already in `run_started.config`) and reports progress from its `events.jsonl`.
+Stopping = `DELETE /api/jobs/{id}`.

@@ -1,7 +1,7 @@
-"""Referenční časy autopilotů (kolo z místa, stejně jako vyhodnocení při tréninku).
+"""Reference times of the autopilots (standing-start lap, the same as the evaluation during training).
 
-Počítají se jednou po startu serveru v pracovním procesu (compute_all) a pak se předávají úlohám
-přes TaskContext.shared["refs"].
+Computed once after the server starts, in a worker process (compute_all), then passed to tasks
+via TaskContext.shared["refs"].
 """
 import hashlib
 import json
@@ -12,7 +12,7 @@ from racer import Autopilot, AutopilotPro, EnvConfig, RacingEnv, available_track
 CACHE = ROOT / "models" / "_cache" / "autopilot_refs.json"
 
 BOTS = {"autopilot": ("Autopilot", Autopilot), "autopilot_pro": ("Autopilot Pro", AutopilotPro)}
-PRIORITY = ("Spa", "Monza", "RedBullRing", "Silverstone")  # tratě z tréninku nejdřív
+PRIORITY = ("Spa", "Monza", "RedBullRing", "Silverstone")  # training tracks first
 
 
 def bot_lap(track: str, cls) -> float | None:
@@ -28,7 +28,7 @@ def bot_lap(track: str, cls) -> float | None:
 
 
 def compute_all() -> dict[str, dict[str, float]]:
-    """{"autopilot": {trať: čas}, "autopilot_pro": {...}}"""
+    """{"autopilot": {track: time}, "autopilot_pro": {...}}"""
     tracks = [t for t in PRIORITY if t in available_tracks()]
     tracks += [t for t in available_tracks() if t not in tracks]
     out: dict[str, dict[str, float]] = {k: {} for k in BOTS}
@@ -41,7 +41,7 @@ def compute_all() -> dict[str, dict[str, float]]:
 
 
 def _key() -> str:
-    """Otisk kódu simulace a tratí - změní se, když se změní cokoli, co ovlivní čas kola."""
+    """Fingerprint of the simulation code and tracks - changes when anything that affects the lap time changes."""
     h = hashlib.sha1()
     for f in sorted([*(ROOT / "racer").glob("*.py"), *(ROOT / "tracks").glob("*")]):
         h.update(f.name.encode())

@@ -1,6 +1,6 @@
 /**
- * Typ bloku -> komponenta. Nový typ bloku: komponenta tady + funkce v backend/blocks.py + typ v api/types.ts.
- * Analýzy skládané z existujících bloků nepotřebují ve frontendu žádnou změnu.
+ * Block type -> component. New block type: a component here + a function in backend/blocks.py + a type in api/types.ts.
+ * Analyses built from existing blocks need no change in the frontend.
  */
 import type { Component } from 'vue'
 import BarListBlock from './BarListBlock.vue'

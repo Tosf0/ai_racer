@@ -1,26 +1,26 @@
-"""Úlohy a joby - jednotný standard pro všechno, co backend počítá na požádání.
+"""Tasks and jobs - one standard for everything the backend computes on request.
 
-Úloha (Task) = typ práce: analýza, závod, v budoucnu trénink. Registruje se dekorátorem @task:
+Task = a type of work: analysis, race, later training. It registers itself with the @task decorator:
 
     class Params(BaseModel):
         run: str = Field(json_schema_extra={"x-source": "runs"})
 
-    @task("muj_rozbor", kind="analysis", title="Můj rozbor", description="...", params=Params)
-    def muj_rozbor(p: Params, ctx: TaskContext) -> dict:
-        ctx.progress(0.5, "počítám...")
-        return blocks.result("Můj rozbor", [blocks.note("ahoj")])
+    @task("my_analysis", kind="analysis", title="My analysis", description="...", params=Params)
+    def my_analysis(p: Params, ctx: TaskContext) -> dict:
+        ctx.progress(0.5, "computing...")
+        return blocks.result("My analysis", [blocks.note("hello")])
 
-Job = jedno spuštění úlohy s konkrétními parametry. Má stav (queued -> running -> done | error | cancelled),
-průběh 0..1, zprávu a po dokončení výsledek (viz blocks.py).
+Job = one run of a task with concrete parameters. It has a status (queued -> running -> done | error | cancelled),
+progress 0..1, a message and, when finished, a result (see blocks.py).
 
-Kde úloha běží (executor):
-  "process"  v pracovním procesu (výchozí) - na simulace; nezdrží server ani trénink (nízká priorita)
-  "inline"   ve vlákně serveru - jen na rychlé věci, které čtou data serveru (např. přehled běhů)
+Where a task runs (executor):
+  "process"  in a worker process (default) - for simulations; holds up neither the server nor training (low priority)
+  "inline"   in a server thread - only for quick things that read server data (e.g. the runs recap)
 
-Parametry: Pydantic model -> JSON Schema -> frontend z něj sám vygeneruje formulář.
-Rozšíření schématu (json_schema_extra):
-  "x-source": "runs" | "tracks" | "models" | "race_entrants"  - hodnoty výběru dodá frontend z API
-  "x-options": [{"value": ..., "label": ...}]                 - pevný výběr s popisky
+Parameters: Pydantic model -> JSON Schema -> the frontend generates the form from it by itself.
+Schema extensions (json_schema_extra):
+  "x-source": "runs" | "tracks" | "models" | "race_entrants"  - the frontend supplies the choices from the API
+  "x-options": [{"value": ..., "label": ...}]                 - fixed choice with labels
 """
 from __future__ import annotations
 
@@ -42,7 +42,7 @@ TERMINAL = ("done", "error", "cancelled")
 
 
 # ----------------------------------------------------------------------------
-# Registr úloh
+# Task registry
 # ----------------------------------------------------------------------------
 @dataclass
 class Task:
@@ -71,20 +71,20 @@ def task(id: str, *, kind: TaskKind, title: str, description: str, params: type[
 
 
 def load_tasks():
-    """Naimportuje všechny moduly s úlohami (registrují se samy při importu)."""
+    """Import all task modules (they register themselves on import)."""
     from . import tasks  # noqa: F401
 
 
 # ----------------------------------------------------------------------------
-# Kontext úlohy - co úloha smí volat
+# Task context - what a task may call
 # ----------------------------------------------------------------------------
 class Cancelled(Exception):
     pass
 
 
 class TaskContext:
-    """`progress()` hlásí průběh a zároveň kontroluje zrušení (vyhodí Cancelled) - volej ho průběžně.
-    `shared` = data ze serveru předaná při spuštění (např. referenční časy autopilota)."""
+    """`progress()` reports progress and also checks for cancellation (raises Cancelled) - call it regularly.
+    `shared` = data from the server passed at start (e.g. autopilot reference times)."""
 
     def __init__(self, job_id: str, report: Callable[[float, str | None], None], is_cancelled: Callable[[], bool],
                  shared: dict):
@@ -97,7 +97,7 @@ class TaskContext:
 
 
 # ----------------------------------------------------------------------------
-# Pracovní proces (běží v jiném procesu - všechno musí jít přes frontu)
+# Worker process (runs in another process - everything has to go through the queue)
 # ----------------------------------------------------------------------------
 _w_queue = None
 _w_cancel = None
@@ -107,7 +107,7 @@ def _worker_init(q, cancel):
     global _w_queue, _w_cancel
     _w_queue, _w_cancel = q, cancel
     import psutil
-    try:  # trénink má přednost
+    try:  # training has priority
         psutil.Process().nice(psutil.BELOW_NORMAL_PRIORITY_CLASS if hasattr(psutil, "BELOW_NORMAL_PRIORITY_CLASS")
                               else 10)
     except Exception:
@@ -126,14 +126,14 @@ def _worker_run(task_id: str, job_id: str, params: dict, shared: dict) -> dict:
 
 
 def _worker_call(fn_path: str, *args):
-    """Libovolná funkce v pracovním procesu (např. výpočet referenčních časů)."""
+    """Any function in a worker process (e.g. computing reference times)."""
     mod, _, name = fn_path.rpartition(".")
     import importlib
     return getattr(importlib.import_module(mod), name)(*args)
 
 
 # ----------------------------------------------------------------------------
-# Správce jobů (hlavní proces)
+# Job manager (main process)
 # ----------------------------------------------------------------------------
 @dataclass
 class Job:
@@ -167,12 +167,12 @@ class JobError(Exception):
 
 
 class JobManager:
-    KEEP_FINISHED = 20  # kolik dokončených jobů (i s výsledky) držet v paměti - na každou úlohu
+    KEEP_FINISHED = 20  # how many finished jobs (with results) to keep in memory - per task
 
     def __init__(self, workers: int = 2, shared: Callable[[], dict] | None = None):
         self.jobs: dict[str, Job] = {}
         self.lock = threading.Lock()
-        self.version = 0  # zvýší se při každé změně kteréhokoli jobu (pro živý proud)
+        self.version = 0  # increases on every change of any job (for the live stream)
         self._shared = shared or (lambda: {})
         ctx = mp.get_context("spawn")
         self._mgr = ctx.Manager()
@@ -184,15 +184,15 @@ class JobManager:
         self._stop = threading.Event()
         threading.Thread(target=self._listen, daemon=True, name="job-listener").start()
 
-    # --- veřejné ---
+    # --- public ---
     def submit(self, task_id: str, params: dict) -> Job:
         t = TASKS.get(task_id)
         if t is None:
-            raise JobError(f"Neznámá úloha: {task_id}", 404)
+            raise JobError(f"Unknown task: {task_id}", 404)
         try:
             p = t.params.model_validate(params or {})
         except ValidationError as e:
-            raise JobError("Neplatné parametry úlohy.", 422, e.errors(include_url=False)) from e
+            raise JobError("Invalid task parameters.", 422, e.errors(include_url=False)) from e
         job = Job(uuid.uuid4().hex[:12], t.id, t.kind, p.model_dump(mode="json"))
         with self.lock:
             self.jobs[job.id] = job
@@ -209,7 +209,7 @@ class JobManager:
     def get(self, job_id: str) -> Job:
         job = self.jobs.get(job_id)
         if job is None:
-            raise JobError(f"Neznámý job: {job_id}", 404)
+            raise JobError(f"Unknown job: {job_id}", 404)
         return job
 
     def list(self, kind: str | None = None, task: str | None = None) -> list[Job]:
@@ -220,10 +220,10 @@ class JobManager:
         job = self.get(job_id)
         if job.status in TERMINAL:
             return job
-        if job.future is not None and job.future.cancel():  # ještě nezačal
+        if job.future is not None and job.future.cancel():  # not started yet
             return job
-        self._cancel[job_id] = True  # běží -> skončí při nejbližším ctx.progress()
-        job.message = "ruším…"
+        self._cancel[job_id] = True  # running -> ends at the next ctx.progress()
+        job.message = "cancelling…"
         self._touch(job)
         return job
 
@@ -239,7 +239,7 @@ class JobManager:
         except Exception:
             pass
 
-    # --- vnitřní ---
+    # --- internal ---
     def _touch(self, job: Job):
         with self.lock:
             job.version += 1
@@ -269,8 +269,8 @@ class JobManager:
             else:
                 job.status = "error"
                 job.error = str(exc) if isinstance(exc, ValueError) else f"{type(exc).__name__}: {exc}"
-                if not isinstance(exc, ValueError):  # neočekávaná chyba -> celý výpis pro ladění
-                    remote = exc.__cause__  # chyba z pracovního procesu nese jeho výpis tady
+                if not isinstance(exc, ValueError):  # unexpected error -> full traceback for debugging
+                    remote = exc.__cause__  # an error from the worker process carries its traceback here
                     job.error += "\n" + (str(remote) if remote else "".join(traceback.format_tb(exc.__traceback__)))
         self._cancel.pop(job.id, None)
         self._touch(job)
@@ -293,7 +293,7 @@ class JobManager:
             self._touch(job)
 
     def _prune(self):
-        """Každá úloha si drží posledních KEEP_FINISHED dokončených jobů (častý přehled běhů tak nevytlačí závody)."""
+        """Every task keeps its last KEEP_FINISHED finished jobs (frequent runs recaps don't push races out)."""
         by_task: dict[str, list[Job]] = {}
         for j in self.jobs.values():
             if j.status in TERMINAL:

@@ -1,5 +1,5 @@
 {
-  "_info": "Popisky tratí pro aplikaci. Klíč = název CSV souboru. f1 = trať je v kalendáři F1 (sezóna 2026).",
+  "_info": "Track labels for the app. Key = CSV file name. f1 = the track is in the F1 calendar (2026 season).",
   "Austin":        {"name": "Circuit of the Americas",        "location": "Austin, USA",                "f1": true},
   "BrandsHatch":   {"name": "Brands Hatch",                   "location": "Kent, United Kingdom",       "f1": false},
   "Budapest":      {"name": "Hungaroring",                    "location": "Budapest, Hungary",          "f1": true},

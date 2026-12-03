@@ -1,4 +1,4 @@
-"""Tvary odpovědí API (pro dokumentaci na /docs a generování typů pro frontend)."""
+"""Shapes of API responses (for the docs at /docs and for generating frontend types)."""
 from typing import Any, Literal
 
 from pydantic import BaseModel
@@ -30,7 +30,7 @@ class JobInfo(BaseModel):
 
 
 class TaskResult(BaseModel):
-    """Výsledek úlohy - bloky viz backend/blocks.py"""
+    """Task result - blocks, see backend/blocks.py"""
     title: str
     subtitle: str | None = None
     blocks: list[dict[str, Any]]

@@ -1,4 +1,4 @@
-/** Volání backendu. Všechny chyby jsou Error se srozumitelnou zprávou (česky). */
+/** Backend calls. All errors are an Error with an understandable message. */
 import type { Entrant, JobInfo, TaskInfo, TaskResult, TrackData, TrackList } from './types'
 
 export class ApiError extends Error {
@@ -17,8 +17,8 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
     r = await fetch(url, init)
   } catch {
     throw new ApiError(
-      `Server neodpověděl (${url.split('?')[0]}). Běží backend (python -m backend)? ` +
-        'Případně požadavek zablokovalo rozšíření prohlížeče (blokátor reklam) – vypni ho pro localhost.',
+      `The server did not respond (${url.split('?')[0]}). Is the backend running (python -m backend)? ` +
+        'Or a browser extension (ad blocker) blocked the request – turn it off for localhost.',
       0,
     )
   }
@@ -26,7 +26,7 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   try {
     body = await r.json()
   } catch {
-    throw new ApiError(`Server vrátil neplatnou odpověď (HTTP ${r.status}).`, r.status)
+    throw new ApiError(`The server returned an invalid response (HTTP ${r.status}).`, r.status)
   }
   if (!r.ok) throw new ApiError(body?.error ?? r.statusText, r.status, body?.detail)
   return body as T
@@ -52,7 +52,7 @@ export const api = {
   cancel: (id: string) => request<JobInfo>(`/api/jobs/${id}`, { method: 'DELETE' }),
 }
 
-/** Popis chyby validace parametrů (422) do jedné věty. */
+/** Description of a parameter validation error (422) in one sentence. */
 export function errorText(e: unknown): string {
   if (e instanceof ApiError && Array.isArray(e.detail)) {
     const parts = (e.detail as { loc: string[]; msg: string }[]).map((d) => `${d.loc.join('.')}: ${d.msg}`)
@@ -62,8 +62,8 @@ export function errorText(e: unknown): string {
 }
 
 /**
- * Spustí úlohu a počká na výsledek. `onUpdate` dostává průběh (stav, %, zpráva) z živého proudu jobu.
- * Vrací [job, výsledek]; při chybě / zrušení vyhodí Error.
+ * Start a task and wait for the result. `onUpdate` receives the progress (status, %, message) from the job's live stream.
+ * Returns [job, result]; throws an Error on failure / cancellation.
  */
 export async function runJob(
   task: string,
@@ -76,7 +76,7 @@ export async function runJob(
   return [final, await api.result(final.id)]
 }
 
-/** Sleduje běžící job (SSE) až do konce. */
+/** Follow a running job (SSE) until the end. */
 export function followJob(id: string, onUpdate?: (job: JobInfo) => void): Promise<JobInfo> {
   return new Promise((resolve, reject) => {
     const es = new EventSource(`/api/jobs/${id}/stream`)
@@ -88,13 +88,13 @@ export function followJob(id: string, onUpdate?: (job: JobInfo) => void): Promis
         resolve(j)
       } else if (j.status === 'error' || j.status === 'cancelled') {
         es.close()
-        reject(new Error(j.status === 'cancelled' ? 'Zrušeno.' : (j.error ?? 'Úloha selhala.')))
+        reject(new Error(j.status === 'cancelled' ? 'Cancelled.' : (j.error ?? 'The task failed.')))
       }
     })
     es.onerror = () => {
-      // spojení spadlo -> zkusíme stav zjistit přímo
+      // the connection dropped -> find out the status directly
       es.close()
-      api.job(id).then((j) => (j.status === 'done' ? resolve(j) : reject(new Error('Spojení se serverem se přerušilo.'))), reject)
+      api.job(id).then((j) => (j.status === 'done' ? resolve(j) : reject(new Error('The connection to the server was lost.'))), reject)
     }
   })
 }

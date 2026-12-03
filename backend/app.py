@@ -1,21 +1,21 @@
-"""FastAPI aplikace - API pro frontend + servírování sestaveného frontendu (frontend/dist).
+"""FastAPI application - API for the frontend + serving the built frontend (frontend/dist).
 
-Přehled API (podrobně na http://localhost:8050/docs):
-  GET    /api/live                    živý proud (SSE): system, runs, references, jobs
-  GET    /api/runs                    souhrn všech běhů
-  GET    /api/runs/{run}              běh v detailu (nastavení, vyhodnocení, zálohy)
-  GET    /api/runs/{run}/events       surové události (?offset= -> jen nové)
-  GET    /api/runs/{run}/metrics      průběh metrik (?keys=time/fps,rollout/ep_rew_mean)
-  GET    /api/circuits, /{name}       tratě (schválně bez slova "track" - blokátory reklam ho blokují)
-  GET    /api/system                  vytížení počítače
-  GET    /api/references              referenční časy autopilotů
-  GET    /api/race-entrants           kdo může jet závod
-  GET    /api/tasks                   katalog úloh (?kind=analysis) vč. JSON Schema parametrů
-  POST   /api/tasks/{task}/jobs       spustit úlohu -> job
-  GET    /api/jobs, /{id}             stav jobů
-  GET    /api/jobs/{id}/result        výsledek (bloky)
-  GET    /api/jobs/{id}/stream        průběh jobu (SSE)
-  DELETE /api/jobs/{id}               zrušit
+API overview (details at http://localhost:8050/docs):
+  GET    /api/live                    live stream (SSE): system, runs, references, jobs
+  GET    /api/runs                    summary of all runs
+  GET    /api/runs/{run}              run detail (settings, evaluations, checkpoints)
+  GET    /api/runs/{run}/events       raw events (?offset= -> only new ones)
+  GET    /api/runs/{run}/metrics      metric history (?keys=time/fps,rollout/ep_rew_mean)
+  GET    /api/circuits, /{name}       tracks (deliberately without the word "track" - ad blockers block it)
+  GET    /api/system                  computer load
+  GET    /api/references              autopilot reference times
+  GET    /api/race-entrants           who can enter a race
+  GET    /api/tasks                   task catalogue (?kind=analysis) incl. JSON Schema of the parameters
+  POST   /api/tasks/{task}/jobs       start a task -> job
+  GET    /api/jobs, /{id}             job status
+  GET    /api/jobs/{id}/result        result (blocks)
+  GET    /api/jobs/{id}/stream        job progress (SSE)
+  DELETE /api/jobs/{id}               cancel
 """
 from __future__ import annotations
 
@@ -44,7 +44,7 @@ def _set_refs(refs: dict):
 
 
 def _start_references():
-    """Referenční časy z mezipaměti na disku; když se změnila fyzika / tratě, spočítají se znovu."""
+    """Reference times from the disk cache; when the physics / tracks changed, they are computed again."""
     cached = references_cache.load()
     if cached is not None:
         _set_refs(cached)
@@ -56,7 +56,7 @@ def _start_references():
             _set_refs(f.result())
             references_cache.save(f.result())
         else:
-            print(f"Referenční časy autopilotů selhaly: {f.exception()}")
+            print(f"Autopilot reference times failed: {f.exception()}")
     fut.add_done_callback(done)
 
 
@@ -65,14 +65,14 @@ async def lifespan(_app: FastAPI):
     load_tasks()
     state.jobs = JobManager(workers=2, shared=state.shared)
     _start_references()
-    threading.Thread(target=lambda: state.runs.refresh(force=True), daemon=True).start()  # + převod starých běhů
-    system.system_stats()  # první měření CPU je vždy 0
+    threading.Thread(target=lambda: state.runs.refresh(force=True), daemon=True).start()  # + converts old runs
+    system.system_stats()  # the first CPU measurement is always 0
     yield
     state.jobs.shutdown()
 
 
 app = FastAPI(title="AI Racer", version="2.0", lifespan=lifespan,
-              description="Backend dashboardu AI Racer. Úlohy a joby: viz backend/jobs.py, bloky výsledků: "
+              description="AI Racer dashboard backend. Tasks and jobs: see backend/jobs.py, result blocks: "
                           "backend/blocks.py.")
 
 
@@ -91,9 +91,9 @@ def sse(event: str, data) -> str:
 
 
 # ----------------------------------------------------------------------------
-# Živý proud
+# Live stream
 # ----------------------------------------------------------------------------
-@app.get("/api/live", tags=["live"], summary="Živý proud (SSE): system každé 2 s, runs/references/jobs při změně")
+@app.get("/api/live", tags=["live"], summary="Live stream (SSE): system every 2 s, runs/references/jobs on change")
 async def live(request: Request):
     async def gen():
         seen = {"runs": -1, "refs": -1, "jobs": -1}
@@ -117,7 +117,7 @@ async def live(request: Request):
 
 
 # ----------------------------------------------------------------------------
-# Běhy
+# Runs
 # ----------------------------------------------------------------------------
 @app.get("/api/runs", tags=["runs"])
 def runs():
@@ -131,15 +131,15 @@ def run_detail(run: str):
             "metric_keys": sorted(st.metrics)}
 
 
-@app.get("/api/runs/{run}/events", tags=["runs"], summary="Surové události od bajtu offset")
+@app.get("/api/runs/{run}/events", tags=["runs"], summary="Raw events from byte offset")
 def run_events(run: str, offset: int = 0):
-    state.runs.get(run)  # ověří, že běh existuje
+    state.runs.get(run)  # checks that the run exists
     events, new_offset = read_events(MODELS / run / EVENTS_FILE, offset)
     return {"events": events, "offset": new_offset}
 
 
 @app.get("/api/runs/{run}/metrics", tags=["runs"])
-def run_metrics(run: str, keys: str = Query("", description="čárkou oddělené klíče; prázdné = všechny"),
+def run_metrics(run: str, keys: str = Query("", description="comma-separated keys; empty = all"),
                 points: int = 400):
     st = state.runs.get(run)
     want = [k for k in keys.split(",") if k] or sorted(st.metrics)
@@ -147,7 +147,7 @@ def run_metrics(run: str, keys: str = Query("", description="čárkou oddělené
 
 
 # ----------------------------------------------------------------------------
-# Tratě, systém, reference, jezdci
+# Tracks, system, references, entrants
 # ----------------------------------------------------------------------------
 @app.get("/api/circuits", tags=["circuits"])
 def circuits():
@@ -171,17 +171,17 @@ def references():
 
 @app.get("/api/race-entrants", tags=["tasks"], response_model=list[Entrant])
 def race_entrants():
-    out = [{"id": "autopilot_pro", "label": "Autopilot Pro", "note": "ideální stopa", "color_key": "autopilot_pro"},
-           {"id": "autopilot", "label": "Autopilot", "note": "středová čára", "color_key": "autopilot"}]
+    out = [{"id": "autopilot_pro", "label": "Autopilot Pro", "note": "racing line", "color_key": "autopilot_pro"},
+           {"id": "autopilot", "label": "Autopilot", "note": "centre line", "color_key": "autopilot"}]
     for r in state.runs.summaries():
         for m in r["models"]:
             out.append({"id": f"{r['name']}/{m}", "label": r["name"],
-                        "note": "best_model" if m == "best_model" else "konečný", "color_key": r["name"]})
+                        "note": "best_model" if m == "best_model" else "final", "color_key": r["name"]})
     return out
 
 
 # ----------------------------------------------------------------------------
-# Úlohy a joby
+# Tasks and jobs
 # ----------------------------------------------------------------------------
 @app.get("/api/tasks", tags=["tasks"], response_model=list[TaskInfo])
 def tasks(kind: str | None = None):
@@ -207,7 +207,7 @@ def job(job_id: str):
 def job_result(job_id: str):
     j = state.jobs.get(job_id)
     if j.result is None:
-        raise JobError(f"Job {job_id} nemá výsledek (stav: {j.status}).", 409)
+        raise JobError(f"Job {job_id} has no result (status: {j.status}).", 409)
     return j.result
 
 
@@ -216,7 +216,7 @@ def cancel(job_id: str):
     return state.jobs.cancel(job_id).info()
 
 
-@app.get("/api/jobs/{job_id}/stream", tags=["tasks"], summary="Průběh jobu (SSE, událost 'job'); končí s jobem")
+@app.get("/api/jobs/{job_id}/stream", tags=["tasks"], summary="Job progress (SSE, event 'job'); ends with the job")
 async def job_stream(job_id: str, request: Request):
     j = state.jobs.get(job_id)
 
@@ -233,7 +233,7 @@ async def job_stream(job_id: str, request: Request):
 
 
 # ----------------------------------------------------------------------------
-# Frontend (sestavený: cd frontend && npm run build)
+# Frontend (built: cd frontend && npm run build)
 # ----------------------------------------------------------------------------
 if (FRONTEND_DIST / "assets").exists():
     app.mount("/assets", StaticFiles(directory=FRONTEND_DIST / "assets"), name="assets")
@@ -242,11 +242,11 @@ if (FRONTEND_DIST / "assets").exists():
 @app.get("/{path:path}", include_in_schema=False)
 def spa(path: str):
     if path.startswith("api/"):
-        return JSONResponse({"error": "neznámá adresa"}, status_code=404)
+        return JSONResponse({"error": "unknown address"}, status_code=404)
     f = FRONTEND_DIST / path
     if path and f.is_file() and FRONTEND_DIST in f.resolve().parents:
         return FileResponse(f)
     index = FRONTEND_DIST / "index.html"
     if index.exists():
         return FileResponse(index, headers={"Cache-Control": "no-cache"})
-    return JSONResponse({"error": "Frontend není sestavený: cd frontend && npm install && npm run build"}, 503)
+    return JSONResponse({"error": "Frontend is not built: cd frontend && npm install && npm run build"}, 503)

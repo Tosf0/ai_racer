@@ -1,4 +1,4 @@
-"""Načítání modelů (s mezipamětí - v každém pracovním procesu zvlášť)."""
+"""Model loading (cached - separately in every worker process)."""
 import json
 from pathlib import Path
 
@@ -18,7 +18,7 @@ def load_model(path: Path):
 
 
 def run_config(run: str) -> dict:
-    """Nastavení běhu z run_started (events.jsonl), u starších běhů z run_info.json."""
+    """Run settings from run_started (events.jsonl), from run_info.json for older runs."""
     from racer.runlog import load_run
     st = load_run(MODELS / run)
     if st is not None and st.config:
@@ -28,14 +28,14 @@ def run_config(run: str) -> dict:
         info = json.loads(info_file.read_text())
         return {"env": {"corner_markers": info.get("corner_markers", True), "grip": info.get("grip", 1.0)},
                 "training": {"total_steps": info.get("total_steps")}}
-    raise ValueError(f"Neznámý běh: {run}")
+    raise ValueError(f"Unknown run: {run}")
 
 
 def model_path(run: str, model: str) -> Path:
     runs = {d.name for d in MODELS.iterdir() if d.is_dir()} if MODELS.exists() else set()
     if run not in runs or model not in MODEL_FILES:
-        raise ValueError(f"Neznámý model: {run}/{model}")
+        raise ValueError(f"Unknown model: {run}/{model}")
     path = MODELS / run / f"{model}.zip"
     if not path.exists():
-        raise ValueError(f"Model {run}/{model} zatím neexistuje.")
+        raise ValueError(f"Model {run}/{model} does not exist yet.")
     return path

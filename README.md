@@ -16,7 +16,9 @@ shows training progress, runs analyses and replays races between the trained mod
 - **What the agent sees:** distance rays to the track edges, speed, slip, yaw rate, steering angle, heading
   relative to the track and grip usage. Optional "braking boards" add the distance, direction and sharpness
   of the next corners.
-- **What it controls:** steering and a single throttle/brake pedal.
+- **What it controls:** steering and a single throttle/brake pedal. With `steer_mode="grip"` (the default for
+  new runs) the steering range shrinks with speed, like power steering: full lock always means 1.5x the
+  available grip, so the agent does not have to hit tiny fractions of the range at 300 km/h.
 - **Reward:** metres driven along the track minus elapsed time, so maximising reward means the fastest
   lap. Leaving the track or stopping is penalised.
 - **Reference drivers:**
@@ -62,6 +64,18 @@ python train.py --name no_boards --no-markers      # without braking boards
 ```
 
 On a 16-thread CPU, 20 M steps take about 30 minutes (28 parallel simulations, ~10k steps/s).
+
+**Hardware settings are per computer**, in `machine.toml` (not in git). Without it, `train.py` picks
+values from the CPU thread count. To tune a new computer:
+
+```bash
+copy machine.example.toml machine.toml   # then edit; or run bench_speed.py and paste its suggestion
+python bench_speed.py                    # measures steps/s for several settings (~5 min)
+```
+
+Keys: `n_envs` (parallel simulations), `device`, `torch_threads`, `priority` (`below_normal` when you
+work on the same computer) and `cpu_cores` (use only the last N threads). `--envs` and `--machine <file>`
+override it for one run.
 Each run writes to `models/<name>/`:
 
 | File | Content |
@@ -81,7 +95,8 @@ python -m backend                      # http://localhost:8050 (opens the browse
 
 - **Training**: live status of all runs, lap times compared with the autopilots, and charts.
 - **Analyses**: e.g. *Training evolution*, which replays every evaluation lap of a run at once, from
-  the first crashes to the best model.
+  the first crashes to the best model, or *Sector times*: 3 sectors and a mini-sector per corner, with
+  F1 colours (purple = fastest, green = personal best), showing exactly where a model loses time.
 - **Race**: pick a track, the number of laps, the weather and the drivers (autopilots and trained
   models). The server simulates the race and the browser replays it.
 

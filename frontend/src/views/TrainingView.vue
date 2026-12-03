@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /**
- * Trénink: živé karty běhů (z /api/live) + grafy a tabulky z analýzy "runs_recap".
- * Analýza se přepočítá pokaždé, když se změní některý běh nebo dorazí referenční časy autopilotů.
+ * Training: live run cards (from /api/live) + charts and tables from the "runs_recap" analysis.
+ * The analysis is recomputed whenever a run changes or the autopilot reference times arrive.
  */
 import { provide, ref, shallowRef, watch } from 'vue'
 import { errorText, runJob } from '@/api/client'
@@ -31,10 +31,10 @@ let busy = false
 let again = false
 
 async function refreshRecap() {
-  if (busy) { again = true; return } // přepočet už běží -> po něm ještě jednou
+  if (busy) { again = true; return } // a recompute is already running -> once more after it
   busy = true
   try {
-    await loadTrackList() // názvy tratí v nadpisech
+    await loadTrackList() // track names in the titles
     const [, res] = await runJob('runs_recap', {})
     recap.value = res
     error.value = ''
@@ -52,18 +52,18 @@ watch(() => [live.runsVersion, live.references.ready], () => { if (live.runsLoad
 <template>
   <section>
     <div class="filter-row">
-      <span class="label">Běhy</span>
+      <span class="label">Runs</span>
       <div class="chips">
         <button v-for="r in live.runs" :key="r.name" class="chip" :class="{ off: hidden.has(r.name) }" @click="toggle(r.name)">
           <span class="sw" :style="{ background: colorFor(r.name) }"></span>{{ r.name }}
         </button>
       </div>
-      <span class="hint">klikni = skrýt / zobrazit v grafech a tabulkách</span>
+      <span class="hint">click = hide / show in charts and tables</span>
     </div>
 
     <div class="cards">
-      <div v-if="!live.runsLoaded" class="empty card">{{ live.connected ? 'Načítám běhy…' : 'Připojuji se k serveru…' }}</div>
-      <div v-else-if="!live.runs.length" class="empty card">Zatím žádný trénink. Spusť <code>train.py</code>.</div>
+      <div v-if="!live.runsLoaded" class="empty card">{{ live.connected ? 'Loading runs…' : 'Connecting to the server…' }}</div>
+      <div v-else-if="!live.runs.length" class="empty card">No training yet. Run <code>train.py</code>.</div>
       <RunCard v-for="r in live.runs" :key="r.name" :run="r" />
     </div>
 

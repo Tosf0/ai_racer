@@ -2,8 +2,8 @@ import vue from '@vitejs/plugin-vue'
 import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vite'
 
-// Vývoj: `npm run dev` (http://localhost:5173) - požadavky na /api jdou na backend (python -m backend).
-// Produkce: `npm run build` -> dist/, který servíruje backend sám na http://localhost:8050.
+// Development: `npm run dev` (http://localhost:5173) - requests to /api go to the backend (python -m backend).
+// Production: `npm run build` -> dist/, served by the backend itself at http://localhost:8050.
 const BACKEND = process.env.AI_RACER_BACKEND ?? 'http://127.0.0.1:8050'
 
 export default defineConfig({

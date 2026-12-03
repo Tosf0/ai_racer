@@ -5,7 +5,7 @@ import SystemBar from './components/SystemBar.vue'
 
 const router = useRouter()
 
-// staré odkazy z předchozího dashboardu: #race/Monza, #evolution/<běh>/<trať>
+// old links from the previous dashboard: #race/Monza, #evolution/<run>/<track>
 onMounted(() => {
   const [view, a, b] = location.hash.replace(/^#/, '').split('/').map(decodeURIComponent)
   if (view === 'race' && a) router.replace({ name: 'race', query: { track: a, go: '1' } })
@@ -18,9 +18,9 @@ onMounted(() => {
   <header class="topbar">
     <div class="brand"><span class="brand-mark" aria-hidden="true"></span>AI RACER</div>
     <nav class="tabs">
-      <RouterLink class="tab" :to="{ name: 'training' }" exact-active-class="active">Trénink</RouterLink>
-      <RouterLink class="tab" :to="{ name: 'analyses' }" active-class="active">Analýzy</RouterLink>
-      <RouterLink class="tab" :to="{ name: 'race' }" active-class="active">Závod</RouterLink>
+      <RouterLink class="tab" :to="{ name: 'training' }" exact-active-class="active">Training</RouterLink>
+      <RouterLink class="tab" :to="{ name: 'analyses' }" active-class="active">Analyses</RouterLink>
+      <RouterLink class="tab" :to="{ name: 'race' }" active-class="active">Race</RouterLink>
     </nav>
     <SystemBar />
   </header>

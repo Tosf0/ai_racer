@@ -1,4 +1,4 @@
-"""Sdílený stav serveru (jen hlavní proces): běhy, joby, referenční časy."""
+"""Shared server state (main process only): runs, jobs, reference times."""
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
@@ -16,5 +16,5 @@ refs_version = 0
 
 
 def shared() -> dict:
-    """Data předávaná každé úloze (TaskContext.shared) - musí jít poslat do jiného procesu."""
+    """Data passed to every task (TaskContext.shared) - must be sendable to another process."""
     return {"refs": refs}

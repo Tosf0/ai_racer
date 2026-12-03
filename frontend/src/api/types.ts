@@ -1,4 +1,4 @@
-/** Typy API - odpovídají backendu (backend/app.py, backend/jobs.py, backend/blocks.py). */
+/** API types - match the backend (backend/app.py, backend/jobs.py, backend/blocks.py). */
 
 export type RunStatus = 'running' | 'done' | 'interrupted' | 'error' | 'stopped'
 
@@ -23,6 +23,8 @@ export interface RunSummary {
   updated: string | null
   corner_markers: boolean
   grip: number
+  /** "fixed" | "grip" (speed-sensitive steering, since v3) */
+  steer_mode: string
   n_envs: number | null
   train_tracks: string[]
   tracks: string[]
@@ -91,12 +93,12 @@ export interface Entrant {
 }
 
 // ---------------------------------------------------------------------------
-// Úlohy a joby
+// Tasks and jobs
 // ---------------------------------------------------------------------------
 export type TaskKind = 'analysis' | 'race' | 'training'
 export type JobStatus = 'queued' | 'running' | 'done' | 'error' | 'cancelled'
 
-/** JSON Schema parametrů (Pydantic) + rozšíření x-source / x-options. */
+/** JSON Schema of the parameters (Pydantic) + the x-source / x-options extensions. */
 export interface ParamSchema {
   type?: string
   title?: string
@@ -143,9 +145,9 @@ export interface JobInfo {
 }
 
 // ---------------------------------------------------------------------------
-// Bloky výsledku
+// Result blocks
 // ---------------------------------------------------------------------------
-export type ValueFormat = 'lap' | 'steps' | 'duration' | 'int' | 'float' | 'pct' | 'delta' | 'text'
+export type ValueFormat = 'lap' | 'steps' | 'duration' | 'int' | 'float' | 'pct' | 'delta' | 'time' | 'text'
 
 export interface MetricsBlock {
   type: 'metrics'
@@ -153,7 +155,14 @@ export interface MetricsBlock {
   items: { label: string; value: unknown; format: ValueFormat; note: string | null }[]
 }
 
-export type Cell = string | number | null | { text: string; muted?: boolean }
+export type Tone = 'purple' | 'green' | 'yellow' | 'good' | 'bad'
+
+/** Cell: a value (formatted by the column) or an object from blocks.cell(...). */
+export type Cell =
+  | string
+  | number
+  | null
+  | { value?: unknown; text?: string | null; tone?: Tone | null; muted?: boolean; strike?: boolean; suffix?: string | null }
 
 export interface TableBlock {
   type: 'table'
@@ -193,6 +202,8 @@ export interface BarListBlock {
   title: string
   items: { label: string; value: number }[]
   empty: string
+  /** "count" = a count (12×), otherwise a value format */
+  format?: ValueFormat | 'count'
 }
 
 export interface NoteBlock {

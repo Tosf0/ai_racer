@@ -23,15 +23,14 @@ export function fmtSteps(n: unknown): string {
   if (n === 0) return '0'
   return n >= 1e6 ? `${(n / 1e6).toFixed(n >= 1e7 ? 1 : 2)} M` : `${Math.round(n / 1e3)} k`
 }
-
-export const fmtInt = (n: unknown) => (ok(n) ? Math.round(n).toLocaleString('cs-CZ') : '–')
+export const fmtInt = (n: unknown) => (ok(n) ? Math.round(n).toLocaleString('en-US') : '–')
 
 export function fmtDelta(d: unknown): string {
   if (!ok(d)) return '–'
   return `${d > 0 ? '+' : d < 0 ? '−' : '±'}${Math.abs(d).toFixed(2)} s`
 }
 
-/** Formátování hodnoty podle formátu z bloků backendu (viz backend/blocks.py). */
+/** Format a value by the format from the backend blocks (see backend/blocks.py). */
 export function formatValue(v: unknown, format: ValueFormat): string {
   if (v == null) return '–'
   switch (format) {
@@ -42,9 +41,10 @@ export function formatValue(v: unknown, format: ValueFormat): string {
     case 'float': return ok(v) ? v.toFixed(2) : String(v)
     case 'pct': return ok(v) ? `${(v * 100).toFixed(0)} %` : String(v)
     case 'delta': return fmtDelta(v)
+    case 'time': return ok(v) ? (Math.abs(v) >= 60 ? fmtLap(v) : v.toFixed(3)) : String(v)
     default: return String(v)
   }
 }
 
-export const plural = (n: number, one: string, few: string, many: string) =>
-  n === 1 ? one : n >= 2 && n <= 4 ? few : many
+export const plural = (n: number, one: string, many: string) =>
+  n === 1 ? one : many

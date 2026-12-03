@@ -15,7 +15,7 @@ withDefaults(defineProps<{ result: TaskResult; showHeader?: boolean }>(), { show
       <template v-for="(b, i) in result.blocks" :key="i">
         <div :class="{ 'block-wide': BLOCKS[b.type]?.wide ?? true }">
           <component :is="BLOCKS[b.type].component" v-if="BLOCKS[b.type]" :block="b" />
-          <div v-else class="note warning">Neznámý typ bloku „{{ b.type }}“ – frontend je starší než backend?</div>
+          <div v-else class="note warning">Unknown block type “{{ b.type }}” – is the frontend older than the backend?</div>
         </div>
       </template>
     </div>

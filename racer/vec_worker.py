@@ -1,10 +1,10 @@
-"""Lehký proces simulace pro paralelní trénink.
+"""Light simulation process for parallel training.
 
-Proč: proces s výchozí paralelní simulací ze Stable-Baselines3 načítá celý PyTorch + SB3 (~0,5 GB RAM),
-i když simulace sama potřebuje jen NumPy (~70 MB). Tenhle modul importuje jen NumPy, Gymnasium
-a naše prostředí - při 28 simulacích to ušetří přes 10 GB RAM.
+Why: a process with the default parallel simulation from Stable-Baselines3 loads all of PyTorch + SB3 (~0.5 GB RAM),
+even though the simulation itself only needs NumPy (~70 MB). This module imports only NumPy, Gymnasium
+and our environment - with 28 simulations that saves over 10 GB of RAM.
 
-Protokol zpráv je stejný jako u SB3 SubprocVecEnv, takže hlavní proces používá jejich kód beze změny
+The message protocol is the same as SB3's SubprocVecEnv, so the main process uses their code unchanged
 (viz racer/parallel.py). POZOR: sem nikdy neimportovat torch ani stable_baselines3.
 """
 import time
@@ -15,8 +15,8 @@ from .env import EnvConfig, RacingEnv
 
 
 class EpisodeStats(gym.Wrapper):
-    """Náhrada za SB3 Monitor: na konci jízdy přidá info["episode"] = {"r": odměna, "l": délka, "t": čas}.
-    SB3 z toho počítá graf rollout/ep_rew_mean."""
+    """Replacement for SB3 Monitor: at the end of a run adds info["episode"] = {"r": reward, "l": length, "t": time}.
+    SB3 computes the rollout/ep_rew_mean chart from it."""
 
     def __init__(self, env):
         super().__init__(env)
@@ -38,7 +38,7 @@ class EpisodeStats(gym.Wrapper):
 
 
 def make_env(config: EnvConfig, seed: int):
-    """Vytvoří jedno prostředí (volá se uvnitř procesu simulace). Musí být funkce na úrovni modulu (pickle)."""
+    """Create one environment (called inside the simulation process). Must be a module-level function (pickle)."""
     env = EpisodeStats(RacingEnv(config))
     env.action_space.seed(seed)
     return env
@@ -53,7 +53,7 @@ def _is_wrapped(env, wrapper_class) -> bool:
 
 
 def worker(remote, parent_remote, env_fn) -> None:
-    """Smyčka procesu simulace - stejné zprávy jako SB3 SubprocVecEnv._worker."""
+    """Loop of the simulation process - the same messages as SB3 SubprocVecEnv._worker."""
     parent_remote.close()
     env = env_fn()
     reset_info = {}
@@ -96,6 +96,6 @@ def worker(remote, parent_remote, env_fn) -> None:
             elif cmd == "is_wrapped":
                 remote.send(_is_wrapped(env, data))
             else:
-                raise NotImplementedError(f"`{cmd}` není v procesu simulace implementováno")
+                raise NotImplementedError(f"`{cmd}` is not implemented in the simulation process")
         except (EOFError, KeyboardInterrupt):
             break

@@ -1,12 +1,14 @@
-"""Změří rychlost tréninku (kroků/s) pro různé kombinace: CPU/GPU, vlákna sítě, počet simulací.
+"""Measures the training speed (steps/s) for different combinations: CPU/GPU, network threads, number of simulations.
 
     .venv\\Scripts\\python.exe bench_speed.py
 
-Používá nastavení z train.py, mění jen DEVICE, TORCH_THREADS a N_ENVS.
-Během měření nic jiného náročného nespouštěj.
+Uses the settings from train.py, changes only the device, network threads and number of simulations. The variants
+are derived from the CPU thread count; at the end it prints the fastest setting as the content of machine.toml.
+Don't run anything else heavy during the measurement (not even training).
 """
 import time
 
+import psutil
 import torch
 from stable_baselines3 import PPO
 from stable_baselines3.common.env_util import make_vec_env
@@ -17,24 +19,26 @@ from racer.parallel import make_parallel_env
 import train as cfg
 from racer import RacingEnv
 
-CONFIGS = [  # (zařízení, vlákna sítě, simulací, simulace v samostatných procesech?)
-    ("cpu", 4, 14, True),
-    ("cpu", 8, 14, True),
-    ("cpu", 12, 14, True),
-    ("cpu", 8, 8, True),
-    ("cuda", 2, 14, True),
-    ("cpu", 8, 20, True),
-    ("cpu", 8, 28, True),
-    ("cpu", 8, 14, False),
-    ("cpu", 8, 28, False),
-]
+
+def make_configs() -> list[tuple[str, int, int]]:
+    """(device, network threads, simulations) from the CPU thread count. On 16 threads 8 threads + 28 simulations won."""
+    n = psutil.cpu_count() or 4
+    th = max(1, min(8, n // 2))
+    out = [("cpu", t, round(n * 1.75)) for t in sorted({max(1, th // 2), th, min(n, th + 4)})]
+    out += [("cpu", th, e) for e in sorted({n // 2, n, round(n * 2.5)}) if e >= 2]
+    if torch.cuda.is_available():
+        out.append(("cuda", 2, round(n * 1.75)))
+    return list(dict.fromkeys(out))
+
+
+CONFIGS = make_configs()
 MEASURED_ROLLOUTS = 3
 
 
-def bench(device: str, threads: int, n_envs: int, subproc: bool) -> float:
+def bench(device: str, threads: int, n_envs: int, subproc: bool = True) -> float:
     torch.set_num_threads(threads)
     env_cfg = cfg.env_config(cfg.CORNER_MARKERS, cfg.resolve_tracks(cfg.TRACKS))
-    if subproc:  # stejné lehké procesy jako při tréninku
+    if subproc:  # the same light processes as in training
         env = make_parallel_env(env_cfg, n_envs, seed=0)
     else:
         env = make_vec_env(RacingEnv, n_envs=n_envs, seed=0, vec_env_cls=DummyVecEnv, env_kwargs={"config": env_cfg})
@@ -42,7 +46,7 @@ def bench(device: str, threads: int, n_envs: int, subproc: bool) -> float:
     model = PPO("MlpPolicy", env, n_steps=cfg.N_STEPS, batch_size=cfg.BATCH_SIZE, n_epochs=cfg.N_EPOCHS,
                 policy_kwargs=dict(net_arch=dict(pi=cfg.NET_ARCH, vf=cfg.NET_ARCH)), device=device, verbose=0)
     per_rollout = cfg.N_STEPS * n_envs
-    model.learn(per_rollout)  # zahřátí
+    model.learn(per_rollout)  # warm-up
     t = time.perf_counter()
     model.learn(per_rollout * MEASURED_ROLLOUTS, reset_num_timesteps=False)
     fps = per_rollout * MEASURED_ROLLOUTS / (time.perf_counter() - t)
@@ -51,13 +55,19 @@ def bench(device: str, threads: int, n_envs: int, subproc: bool) -> float:
 
 
 if __name__ == "__main__":
+    print(f"{psutil.cpu_count()} CPU threads, {len(CONFIGS)} variants:", flush=True)
     results = []
-    for device, threads, n_envs, subproc in CONFIGS:
-        fps = bench(device, threads, n_envs, subproc)
-        label = f"{device:4s} {threads:2d} vláken, {n_envs:2d} simulací {'(procesy)' if subproc else '(v hlavním)'}"
-        results.append((label, fps))
-        print(f"{label}: {fps:6.0f} kroků/s", flush=True)
+    for conf in CONFIGS:
+        device, threads, n_envs = conf
+        fps = bench(device, threads, n_envs)
+        label = f"{device:4s} {threads:2d} threads, {n_envs:2d} simulations"
+        results.append((label, fps, conf))
+        print(f"{label}: {fps:6.0f} steps/s", flush=True)
     base = results[0][1]
-    print("\nPořadí:")
-    for label, fps in sorted(results, key=lambda r: -r[1]):
-        print(f"  {label}: {fps:6.0f} kroků/s ({fps / base:.2f}x)  -> 20 mil. kroků za {20e6 / fps / 60:.0f} min")
+    print("\nRanking:")
+    for label, fps, _ in sorted(results, key=lambda r: -r[1]):
+        print(f"  {label}: {fps:6.0f} steps/s ({fps / base:.2f}x)  -> 20 M steps in {20e6 / fps / 60:.0f} min")
+    device, threads, n_envs = max(results, key=lambda r: r[1])[2]
+    print("\nFastest setting -> machine.toml (template with descriptions: machine.example.toml):\n")
+    print(f'[resources]\nn_envs = {n_envs}\ndevice = "{device}"\ntorch_threads = {threads}\n'
+          f'priority = "normal"\ncpu_cores = 0')

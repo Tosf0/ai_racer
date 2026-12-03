@@ -1,5 +1,5 @@
 <script setup lang="ts">
-/** Závod: formulář (trať, kola, počasí, jezdci) -> úloha "race" na backendu -> přehrání výsledku. */
+/** Race: form (track, laps, weather, drivers) -> the "race" task on the backend -> replay of the result. */
 import { computed, onMounted, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api, errorText, runJob } from '@/api/client'
@@ -12,19 +12,19 @@ import { colorFor } from '@/lib/colors'
 
 const route = useRoute()
 const router = useRouter()
-const WEATHER = [{ value: 1.0, label: 'Sucho' }, { value: 0.85, label: 'Vlhko' }, { value: 0.7, label: 'Mokro' }]
+const WEATHER = [{ value: 1.0, label: 'Dry' }, { value: 0.85, label: 'Damp' }, { value: 0.7, label: 'Wet' }]
 
 const track = ref((route.query.track as string) || 'Spa')
 const laps = ref(1)
 const grip = ref(1.0)
 const entrants = ref<Entrant[]>([])
-const chosen = ref<string[] | null>(null) // null = ještě nevybráno -> výchozí výběr
+const chosen = ref<string[] | null>(null) // null = not chosen yet -> default selection
 const job = ref<JobInfo | null>(null)
 const result = shallowRef<TaskResult | null>(null)
 const error = ref('')
 const busy = computed(() => job.value?.status === 'queued' || job.value?.status === 'running')
 
-/** Výchozí jezdci: oba autopiloti + best_model každého běhu. */
+/** Default drivers: both autopilots + the best_model of every run. */
 const selected = computed(() =>
   chosen.value ?? entrants.value.filter((e) => e.id.startsWith('autopilot') || e.id.endsWith('/best_model')).map((e) => e.id))
 
@@ -43,7 +43,7 @@ async function loadEntrants() {
 }
 
 async function start() {
-  if (!selected.value.length) { error.value = 'Vyber aspoň jednoho jezdce.'; return }
+  if (!selected.value.length) { error.value = 'Pick at least one driver.'; return }
   error.value = ''
   try {
     const params = { track: track.value, laps: laps.value, grip: grip.value, entrants: selected.value }
@@ -61,22 +61,22 @@ onMounted(async () => {
     start()
   }
 })
-watch(() => live.runsVersion, loadEntrants) // nový model -> nový jezdec
+watch(() => live.runsVersion, loadEntrants) // new model -> new driver
 </script>
 
 <template>
   <section class="layout-aside">
     <aside class="card setup">
-      <h2>Nový závod</h2>
-      <label class="field">Trať <TrackSelect v-model="track" /></label>
+      <h2>New race</h2>
+      <label class="field">Track <TrackSelect v-model="track" /></label>
       <div class="field-row">
-        <label class="field">Počet kol <input v-model.number="laps" type="number" min="1" max="10"></label>
-        <label class="field">Počasí
+        <label class="field">Laps <input v-model.number="laps" type="number" min="1" max="10"></label>
+        <label class="field">Weather
           <select v-model.number="grip"><option v-for="w in WEATHER" :key="w.value" :value="w.value">{{ w.label }}</option></select>
         </label>
       </div>
       <div class="field">
-        <span>Jezdci</span>
+        <span>Drivers</span>
         <div class="checklist">
           <label v-for="e in entrants" :key="e.id" class="check">
             <input type="checkbox" :checked="selected.includes(e.id)" @change="toggle(e.id)">
@@ -84,14 +84,14 @@ watch(() => live.runsVersion, loadEntrants) // nový model -> nový jezdec
           </label>
         </div>
       </div>
-      <button class="btn-primary" :disabled="busy" @click="start">Start závodu</button>
+      <button class="btn-primary" :disabled="busy" @click="start">Start race</button>
       <JobProgress :job="job" :error="error" />
-      <p class="hint">Auta jedou jako „duchové“ – nesrazí se. Závod se nejdřív celý spočítá a pak přehraje.</p>
+      <p class="hint">The cars drive as “ghosts” – they don't collide. The whole race is computed first, then replayed.</p>
     </aside>
 
     <div>
       <ResultView v-if="result" :result="result" />
-      <div v-else class="card empty">{{ busy ? 'Simuluji závod…' : 'Vyber jezdce vlevo a spusť závod.' }}</div>
+      <div v-else class="card empty">{{ busy ? 'Simulating the race…' : 'Pick drivers on the left and start the race.' }}</div>
     </div>
   </section>
 </template>

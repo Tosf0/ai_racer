@@ -1,7 +1,7 @@
-"""Paralelní simulace pro trénink s lehkými procesy (viz vec_worker.py).
+"""Parallel simulations for training with light processes (see vec_worker.py).
 
-Tenhle modul importuje stable_baselines3 -> používá ho jen hlavní proces (train.py ho importuje
-až uvnitř main()). Procesy simulací načítají jen racer.vec_worker.
+This module imports stable_baselines3 -> only the main process uses it (train.py imports it
+inside main()). Simulation processes load only racer.vec_worker.
 """
 import multiprocessing as mp
 import os
@@ -17,7 +17,7 @@ THREAD_VARS = ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS")
 
 
 class LightSubprocVecEnv(SubprocVecEnv):
-    """SubprocVecEnv z SB3, jen procesy simulací spouští náš lehký `worker` místo SB3 verze."""
+    """SB3's SubprocVecEnv, except that simulation processes run our light `worker` instead of the SB3 one."""
 
     def __init__(self, env_fns, start_method: str = "spawn"):
         self.waiting = False
@@ -26,8 +26,8 @@ class LightSubprocVecEnv(SubprocVecEnv):
         n = len(env_fns)
         self.remotes, self.work_remotes = zip(*[ctx.Pipe() for _ in range(n)])
         self.processes = []
-        # Simulace počítá s malými poli -> NumPy stačí 1 vlákno. Výchozí OpenBLAS si jinak v každém
-        # procesu vyhradí ~0,5 GB paměti pro vlákna (a vlákna by si konkurovala s ostatními procesy).
+        # The simulation works with small arrays -> 1 NumPy thread is enough. Otherwise the default OpenBLAS
+        # reserves ~0.5 GB of memory for threads in every process (and the threads would compete with other processes).
         saved = {k: os.environ.get(k) for k in THREAD_VARS}
         os.environ.update({k: "1" for k in THREAD_VARS})
         try:
@@ -44,7 +44,7 @@ class LightSubprocVecEnv(SubprocVecEnv):
                     os.environ[k] = v
         self.remotes[0].send(("get_spaces", None))
         observation_space, action_space = self.remotes[0].recv()
-        VecEnv.__init__(self, n, observation_space, action_space)  # přeskočit SubprocVecEnv.__init__
+        VecEnv.__init__(self, n, observation_space, action_space)  # skip SubprocVecEnv.__init__
 
 
 def make_parallel_env(config: EnvConfig, n_envs: int, seed: int = 0) -> LightSubprocVecEnv:

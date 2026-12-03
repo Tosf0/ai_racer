@@ -1,19 +1,19 @@
-"""Zajezdi si sám - otestuj fyziku, senzory a trať dřív, než se na ní začne učit AI.
+"""Drive yourself - test the physics, sensors and track before the AI starts learning on it.
 
     .venv\\Scripts\\python.exe drive.py
-    .venv\\Scripts\\python.exe drive.py --track Monza --grip 0.7      # mokrá trať
-    .venv\\Scripts\\python.exe drive.py --autopilot                   # jede referenční bot
-    .venv\\Scripts\\python.exe drive.py --pro                         # jede Autopilot Pro
+    .venv\\Scripts\\python.exe drive.py --track Monza --grip 0.7      # wet track
+    .venv\\Scripts\\python.exe drive.py --autopilot                   # the reference bot drives
+    .venv\\Scripts\\python.exe drive.py --pro                         # Autopilot Pro drives
 
-Ovládání:
-    šipky / WASD     plyn, brzda, volant
-    herní ovladač    levá páčka = volant, RT = plyn, LT = brzda (když je připojený)
-    P                kdo řídí: ty -> Autopilot -> Autopilot Pro (ideální stopa) -> ty
-    M                zapnout/vypnout brzdné tabule (informace o zatáčkách)
-    R                restart na startu
-    T                přepnout trať
-    + / -  (kolečko) přiblížit / oddálit
-    ESC              konec
+Controls:
+    arrows / WASD    throttle, brake, steering
+    gamepad          left stick = steering, RT = throttle, LT = brake (when connected)
+    P                who drives: you -> Autopilot -> Autopilot Pro (racing line) -> you
+    M                turn the braking boards (corner information) on/off
+    R                restart at the start
+    T                switch track
+    + / -  (wheel)   zoom in / out
+    ESC              quit
 """
 import argparse
 
@@ -24,14 +24,14 @@ from racer import Autopilot, AutopilotPro, EnvConfig, RacingEnv, available_track
 
 
 class KeyboardSteering:
-    """Klávesnice je jen zapnuto/vypnuto -> volant natáčíme plynule a ve vysoké rychlosti méně."""
+    """A keyboard is only on/off -> turn the steering smoothly, and less at high speed."""
 
     def __init__(self):
         self.value = 0.0
 
     def update(self, left: bool, right: bool, speed: float, dt: float) -> float:
         target = (1.0 if left else 0.0) - (1.0 if right else 0.0)
-        rate = 3.0 if target != 0 else 6.0  # natáčení / vracení volantu [1/s]
+        rate = 3.0 if target != 0 else 6.0  # steering turn / return rate [1/s]
         self.value += float(np.clip(target - self.value, -rate * dt, rate * dt))
         return self.value * max(0.25, 1.0 - speed / 110.0)
 
@@ -41,7 +41,7 @@ def read_gamepad(js):
         return None
     dz = lambda v: 0.0 if abs(v) < 0.08 else v
     steer = -dz(js.get_axis(0))
-    if js.get_numaxes() >= 6:  # Xbox ovladač: triggery jsou osy 4 (LT) a 5 (RT), rozsah -1..1
+    if js.get_numaxes() >= 6:  # Xbox controller: triggers are axes 4 (LT) and 5 (RT), range -1..1
         lt, rt = (js.get_axis(4) + 1) / 2, (js.get_axis(5) + 1) / 2
     else:
         lt, rt = 0.0, 0.0
@@ -51,9 +51,9 @@ def read_gamepad(js):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--track", default="Spa", choices=available_tracks())
-    ap.add_argument("--grip", type=float, default=1.0, help="přilnavost trati (1 = sucho, 0.7 = mokro)")
-    ap.add_argument("--autopilot", action="store_true", help="začne řídit základní autopilot")
-    ap.add_argument("--pro", action="store_true", help="začne řídit Autopilot Pro (ideální stopa)")
+    ap.add_argument("--grip", type=float, default=1.0, help="track grip (1 = dry, 0.7 = wet)")
+    ap.add_argument("--autopilot", action="store_true", help="start with the basic autopilot driving")
+    ap.add_argument("--pro", action="store_true", help="start with Autopilot Pro (racing line) driving")
     args = ap.parse_args()
 
     cfg = EnvConfig(tracks=tuple(available_tracks()), laps=10_000, random_start=False,
@@ -61,13 +61,13 @@ def main():
     env = RacingEnv(cfg, render_mode="human")
     track_name = args.track
     env.reset(options={"track": track_name})
-    env.render()  # vytvoří okno
+    env.render()  # creates the window
 
     pygame.joystick.init()
     js = pygame.joystick.Joystick(0) if pygame.joystick.get_count() > 0 else None
     kb = KeyboardSteering()
-    # kdo řídí: 0 = ty, 1 = Autopilot, 2 = Autopilot Pro (klávesa P přepíná)
-    DRIVERS = ["ty", "AUTOPILOT", "AUTOPILOT PRO"]
+    # who drives: 0 = you, 1 = Autopilot, 2 = Autopilot Pro (key P switches)
+    DRIVERS = ["you", "AUTOPILOT", "AUTOPILOT PRO"]
     mode = 2 if args.pro else 1 if args.autopilot else 0
     make_pilots = lambda: {1: Autopilot(env.track, cfg.car, grip=cfg.grip),
                            2: AutopilotPro(env.track, cfg.car, grip=cfg.grip)}
@@ -114,15 +114,15 @@ def main():
                 steer, pedal = pad
             action = np.array([steer, pedal], dtype=np.float32)
 
-        env.overlay_lines = [f"Řídí: {DRIVERS[mode]}   (P = přepnout)",
-                             "R restart  T trať  M tabule  +/- zoom  ESC"]
+        env.overlay_lines = [f"Driver: {DRIVERS[mode]}   (P = switch)",
+                             "R restart  T track  M boards  +/- zoom  ESC"]
         if env.time > msg_until:
             env.overlay_message = None
-        _, _, _, _, info = env.step(action)  # v režimu "human" zároveň vykreslí
+        _, _, _, _, info = env.step(action)  # in "human" mode it also draws
         if info["lap_completed"]:
-            lap = f"{info['last_lap']:.3f} s" + ("" if info["last_lap_valid"] else " (neplatné - mimo trať)")
-            env.overlay_message, msg_until = f"Kolo {info['laps_done']}: {lap}", env.time + 3.0
-            print(f"[{info['track']}] kolo {info['laps_done']}: {lap}")
+            lap = f"{info['last_lap']:.3f} s" + ("" if info["last_lap_valid"] else " (invalid - off track)")
+            env.overlay_message, msg_until = f"Lap {info['laps_done']}: {lap}", env.time + 3.0
+            print(f"[{info['track']}] lap {info['laps_done']}: {lap}")
     env.close()
 
 

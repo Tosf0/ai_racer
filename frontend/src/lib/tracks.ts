@@ -1,4 +1,4 @@
-/** Tratě: seznam s popisky + geometrie připravená pro kreslení (Path2D). */
+/** Tracks: list with labels + geometry prepared for drawing (Path2D). */
 import { reactive } from 'vue'
 import { api } from '@/api/client'
 import type { TrackData, TrackInfo } from '@/api/types'
@@ -20,12 +20,12 @@ export const trackName = (id: string) => trackStore.info[id]?.name || id
 export const trackLabel = (id: string) =>
   trackStore.info[id]?.location ? `${trackName(id)} (${trackStore.info[id].location})` : trackName(id)
 
-/** Skupiny pro <select>: současné tratě F1 a ostatní, abecedně podle názvu. */
+/** Groups for <select>: current F1 tracks and the others, alphabetically by name. */
 export function trackGroups(ids: string[] = trackStore.ids) {
   const byName = (a: string, b: string) => trackName(a).localeCompare(trackName(b), 'cs')
   return [
-    { label: 'Formule 1 · kalendář 2026', ids: ids.filter((t) => trackStore.info[t]?.f1).sort(byName) },
-    { label: 'Ostatní tratě', ids: ids.filter((t) => !trackStore.info[t]?.f1).sort(byName) },
+    { label: 'Formula 1 · 2026 calendar', ids: ids.filter((t) => trackStore.info[t]?.f1).sort(byName) },
+    { label: 'Other tracks', ids: ids.filter((t) => !trackStore.info[t]?.f1).sort(byName) },
   ].filter((g) => g.ids.length)
 }
 

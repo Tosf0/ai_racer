@@ -1,4 +1,4 @@
-"""Vytížení počítače a procesy tréninku."""
+"""Computer load and training processes."""
 import subprocess
 import time
 
@@ -24,7 +24,7 @@ def gpu_stats():
 
 
 def training_processes():
-    """Procesy train.py (hlavní + simulace). cpu_percent potřebuje stejný objekt procesu mezi voláními."""
+    """train.py processes (main + simulations). cpu_percent needs the same process object between calls."""
     found = {}
     for p in psutil.process_iter(["name", "cmdline"]):
         try:

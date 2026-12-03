@@ -11,7 +11,7 @@ const hidden = inject(HIDDEN_GROUPS, ref(new Set<string>()))
 const canvas = ref<HTMLCanvasElement>()
 const chart = shallowRef<Chart<'line'>>()
 
-/** Popisky osy: u časů kola bez tisícin, u procent celé %. */
+/** Axis labels: lap times without thousandths, percentages as whole %. */
 const tick = (a: Axis) => (v: number | string) => {
   const n = Number(v)
   if (a.format === 'lap') return formatValue(n, 'lap').replace(/\.\d+$/, '')

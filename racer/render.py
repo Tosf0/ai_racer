@@ -1,4 +1,4 @@
-"""Vykreslení trati, aut, senzorů a palubní desky (pygame). Umí víc aut najednou (závody)."""
+"""Drawing of the track, cars, sensors and dashboard (pygame). Can draw several cars at once (races)."""
 from math import cos, sin
 
 import numpy as np
@@ -30,7 +30,7 @@ class Renderer:
             pygame.display.set_caption(title)
         else:
             self.screen = pygame.Surface((width, height))
-        self.zoom = 3.5  # pixelů na metr
+        self.zoom = 3.5  # pixels per metre
         self.font = pygame.font.SysFont("consolas", 16)
         self.font_mid = pygame.font.SysFont("consolas", 22, bold=True)
         self.font_big = pygame.font.SysFont("consolas", 40, bold=True)
@@ -50,8 +50,8 @@ class Renderer:
                          self.H / 2 - (pts[..., 1] - cam[1]) * self.zoom], axis=-1)
 
     def draw(self, track, cars, focus: int = 0, hud=None, message=None, fps=None, boards=None):
-        """cars = seznam slovníků z RacingEnv.car_view(); kamera sleduje auto `focus`.
-        boards = brzdné tabule [(x, y, text)] z Track.boards()."""
+        """cars = list of dicts from RacingEnv.car_view(); the camera follows car `focus`.
+        boards = braking boards [(x, y, text)] from Track.boards()."""
         if self.human:
             pygame.event.pump()
         scr = self.screen
@@ -103,7 +103,7 @@ class Renderer:
             col = (KERB if i % 2 == 0 else LINE) if kerb[i] else LINE
             pygame.draw.line(scr, col, Ll[i], Ll[j], lw)
             pygame.draw.line(scr, col, Rl[i], Rl[j], lw)
-        # start / cíl - šachovnice
+        # start / finish - chequered line
         a, b = np.array(Ll[0]), np.array(Rl[0])
         steps = 10
         for k in range(steps):
@@ -134,7 +134,7 @@ class Renderer:
 
     def _draw_car(self, car, cam, label=False):
         c, s = cos(car["yaw"]), sin(car["yaw"])
-        scale = max(self.zoom, 1.5)  # při oddálení zůstane auto vidět
+        scale = max(self.zoom, 1.5)  # the car stays visible when zoomed out
         hl, hw = car["length"] / 2 * scale, car["width"] / 2 * scale
         cx, cy = self._to_screen(np.array([car["x"], car["y"]]), cam)
         rot = lambda px, py: (cx + px * c - py * s, cy - (px * s + py * c))
@@ -172,7 +172,7 @@ class Renderer:
         if centered:
             mid = x + w / 2
             fw = frac * w / 2
-            pygame.draw.rect(self.screen, color, (mid + min(fw, 0.0), y, abs(fw), h))  # + doprava, - doleva
+            pygame.draw.rect(self.screen, color, (mid + min(fw, 0.0), y, abs(fw), h))  # + right, - left
             pygame.draw.line(self.screen, (200, 200, 200), (mid, y), (mid, y + h))
         else:
             pygame.draw.rect(self.screen, color, (x, y, float(np.clip(frac, 0, 1)) * w, h))
@@ -187,36 +187,36 @@ class Renderer:
         txt(f"{h['speed_kmh']:5.0f} km/h", self.font_big)
         y += 50
         valid_col = (230, 230, 230) if not h.get("offtrack") else (255, 120, 120)
-        txt(f"Kolo {h['laps_done'] + 1}   {fmt_lap(h['lap_time'])}", self.font_mid, valid_col)
+        txt(f"Lap {h['laps_done'] + 1}   {fmt_lap(h['lap_time'])}", self.font_mid, valid_col)
         y += 30
-        last = fmt_lap(h["last_lap"]) + ("" if h.get("last_lap_valid", True) else " (neplatné)")
-        txt(f"Minulé:   {last}")
+        last = fmt_lap(h["last_lap"]) + ("" if h.get("last_lap_valid", True) else " (invalid)")
+        txt(f"Last:     {last}")
         y += 20
-        txt(f"Nejlepší: {fmt_lap(h['best_lap'])}", col=(120, 230, 120))
+        txt(f"Best:     {fmt_lap(h['best_lap'])}", col=(120, 230, 120))
         y += 20
-        txt(f"Ujeto kola: {h['lap_progress'] * 100:5.1f} %")
+        txt(f"Lap done: {h['lap_progress'] * 100:5.1f} %")
         y += 28
         usage = h["grip_usage"]
         col = (80, 200, 80) if usage < 0.85 else (240, 200, 40) if usage <= 1.0 else (240, 60, 60)
-        txt("Pneumatiky" + ("  KLOUŽE!" if usage > 1.0 else ""), col=col)
+        txt("Tyres" + ("  SLIDING!" if usage > 1.0 else ""), col=col)
         self._bar(x + 120, y + 3, 180, 12, usage, col)
         y += 22
-        txt("Volant")
+        txt("Steering")
         self._bar(x + 120, y + 3, 180, 12, -h["steer"], (120, 170, 255), centered=True)
         y += 22
-        txt("Plyn / brzda")
+        txt("Throttle / brake")
         self._bar(x + 120, y + 3, 180, 12, h["pedal"], (80, 200, 80) if h["pedal"] >= 0 else (230, 60, 60),
                   centered=True)
         y += 22
-        txt(f"Přetížení: bočně {abs(h['g_lat']):3.1f} g, podélně {h['g_long']:+4.1f} g")
+        txt(f"G-force: lateral {abs(h['g_lat']):3.1f} g, longitudinal {h['g_long']:+4.1f} g")
         y += 20
-        txt(f"Přilnavost trati: {h['grip'] * 100:3.0f} %")
+        txt(f"Track grip: {h['grip'] * 100:3.0f} %")
         y += 20
         for k, (dist, c) in enumerate(h.get("next_corners", [])):
-            side = "vlevo " if c.direction > 0 else "vpravo"
-            where = "  V ZATÁČCE" if dist == 0 else f"za {dist:4.0f} m"
+            side = "left " if c.direction > 0 else "right"
+            where = "  IN CORNER" if dist == 0 else f"in {dist:4.0f} m"
             col = (255, 200, 60) if k == 0 and 0 < dist < 300 else (200, 200, 200)
-            txt(f"{'Zatáčka' if k == 0 else 'Pak    '} {where}, {side}, r {c.min_radius:3.0f} m", col=col)
+            txt(f"{'Corner' if k == 0 else 'Then  '} {where}, {side}, r {c.min_radius:3.0f} m", col=col)
             y += 18
         y += 8
         for line in h.get("extra_lines", []):

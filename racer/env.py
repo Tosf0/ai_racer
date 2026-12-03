@@ -1,18 +1,18 @@
-"""Závodní prostředí pro Gymnasium: auto se senzory na skutečné trati.
+"""Racing environment for Gymnasium: a car with sensors on a real track.
 
-Pozorování (co auto "vidí") - vektor čísel:
-  - vzdálenosti k okraji trati v několika směrech (paprsky), 0 = u okraje, 1 = daleko
-  - rychlost, boční skluz, rychlost otáčení, natočení kol,
-    úhel vůči směru trati, využití přilnavosti, přilnavost trati (počasí)
-  - (přepínač corner_markers) "brzdné tabule": vzdálenost, směr a ostrost dalších zatáček
+Observation (what the car "sees") - a vector of numbers:
+  - distances to the track edge in several directions (rays), 0 = at the edge, 1 = far away
+  - speed, lateral slip, yaw rate, wheel angle,
+    angle to the track direction, grip usage, track grip (weather)
+  - (switch corner_markers) "braking boards": distance, direction and sharpness of the next corners
 
-Akce: [volant (-1 vpravo .. +1 vlevo), pedál (-1 brzda .. +1 plyn)]
+Action: [steering (-1 right .. +1 left), pedal (-1 brake .. +1 throttle)]
 
-Odměna za krok:  per_meter * ujeté metry po trati  -  per_second * uplynulý čas
-  -> součet za kolo = per_meter * délka trati - per_second * čas kola
-  -> maximalizovat odměnu = zajet co nejrychlejší kolo
-  + penalizace za vyjetí z trati (jinak by se mohlo "vyplatit" jízdu ukončit nárazem)
-  + penalizace za zastavení (jinak by se vyplatilo zastavit před těžkou zatáčkou)
+Reward per step:  per_meter * metres driven along the track  -  per_second * elapsed time
+  -> sum over a lap = per_meter * track length - per_second * lap time
+  -> maximising the reward = driving the fastest possible lap
+  + penalty for leaving the track (otherwise ending the run by crashing could "pay off")
+  + penalty for stopping (otherwise stopping before a hard corner would pay off)
 """
 from dataclasses import dataclass, field
 
@@ -34,40 +34,49 @@ def load_track(name: str) -> Track:
 
 @dataclass
 class RewardConfig:
-    per_meter: float = 0.01     # odměna za každý metr ujetý po trati
-    per_second: float = 0.1     # penalizace za každou sekundu (tlačí na rychlost)
-    crash: float = 20.0         # penalizace za vyjetí z trati / jízdu v protisměru
-    stuck: float = 20.0         # penalizace za zastavení (auto stojí déle než stuck_time) - jinak by se
-                                # vyplatilo zastavit před těžkou zatáčkou místo rizika vyjetí (-crash)
-    # POZOR na poměr per_second / per_meter (= 10 m/s = 36 km/h): pod touto rychlostí je odměna
-    # za krok záporná. Kdyby byla hranice vysoko (např. 180 km/h), začínající pomalé auto by
-    # zjistilo, že se mu nejvíc vyplatí rychle vyjet z trati a "utnout" záporné body.
+    per_meter: float = 0.01     # reward for every metre driven along the track
+    per_second: float = 0.1     # penalty for every second (pushes for speed)
+    crash: float = 20.0         # penalty for leaving the track / driving the wrong way
+    stuck: float = 20.0         # penalty for stopping (car stands still longer than stuck_time) - otherwise
+                                # stopping before a hard corner would beat risking a crash (-crash)
+    # MIND the ratio per_second / per_meter (= 10 m/s = 36 km/h): below this speed the reward per step
+    # is negative. If the threshold were high (e.g. 180 km/h), a slow beginner car would find out
+    # that the best it can do is leave the track quickly and "cut off" the negative points.
 
 
 @dataclass
 class EnvConfig:
-    tracks: tuple[str, ...] = ("Spa", "Monza")  # z kterých tratí se náhodně vybírá
-    laps: int = 1                   # kolik kol jedna jízda (epizoda) trvá
-    random_start: bool = True       # start na náhodném místě trati (lepší pro učení)
-    max_time: float = 300.0         # časový limit epizody [s]
-    stuck_time: float = 5.0         # konec, když auto stojí (< 2 m/s) déle než tohle [s]
-    offtrack: str = "terminate"     # "terminate" = vyjetí končí jízdu, "grass" = jede se dál trávou
-    grip: float = 1.0               # přilnavost trati (1 = sucho; počasí: ~0.75 mokro, ~0.55 déšť)
+    tracks: tuple[str, ...] = ("Spa", "Monza")  # tracks to pick from at random
+    laps: int = 1                   # how many laps one run (episode) lasts
+    random_start: bool = True       # start at a random point of the track (better for learning)
+    max_time: float = 300.0         # episode time limit [s]
+    stuck_time: float = 5.0         # end when the car stands still (< 2 m/s) longer than this [s]
+    offtrack: str = "terminate"     # "terminate" = leaving the track ends the run, "grass" = drive on over grass
+    grip: float = 1.0               # track grip (1 = dry; weather: ~0.75 wet, ~0.55 rain)
     ray_angles_deg: tuple[float, ...] = (-90, -50, -25, -12, -5, 0, 5, 12, 25, 50, 90)
-    ray_range: float = 250.0        # dosah senzorů [m]
-    # --- brzdné tabule / informace o zatáčkách ---
-    corner_markers: bool = True     # PŘEPÍNAČ: má auto vědět o nadcházejících zatáčkách?
-    corner_count: int = 2           # o kolika zatáčkách dopředu ví
-    corner_range: float = 500.0     # od jaké vzdálenosti zatáčku "vidí" [m] (dál = 1.0)
-    corner_radius: float = 150.0    # co je zatáčka: úsek s poloměrem menším než tohle [m]
-    dt: float = 0.05                # jak často agent rozhoduje [s] (20x za sekundu)
-    substeps: int = 3               # kroky fyziky mezi rozhodnutími
+    ray_range: float = 250.0        # sensor range [m]
+    # --- braking boards / corner information ---
+    corner_markers: bool = True     # SWITCH: does the car know about the upcoming corners?
+    corner_count: int = 2           # how many corners ahead it knows about
+    corner_range: float = 500.0     # distance from which it "sees" a corner [m] (further = 1.0)
+    corner_radius: float = 150.0    # what a corner is: a section with a radius smaller than this [m]
+    dt: float = 0.05                # how often the agent decides [s] (20x per second)
+    substeps: int = 3               # physics steps between decisions
     reward: RewardConfig = field(default_factory=RewardConfig)
     car: CarParams = field(default_factory=CarParams)
 
 
-GRASS_GRIP = 0.5     # přilnavost trávy vůči asfaltu
-GRASS_DRAG = 400.0   # brzdění trávou [N/(m/s)]
+def run_env_kwargs(run_env: dict | None) -> dict:
+    """Environment settings the model was trained with (config["env"] from run_started) -> EnvConfig args.
+    A model must drive with the same boards and the same steering, otherwise it gets different observations.
+    Older runs have no steer_mode key = "fixed"."""
+    run_env = run_env or {}
+    return {"corner_markers": run_env.get("corner_markers", True),
+            "car": CarParams(steer_mode=run_env.get("steer_mode", "fixed"))}
+
+
+GRASS_GRIP = 0.5     # grass grip relative to asphalt
+GRASS_DRAG = 400.0   # braking by grass [N/(m/s)]
 
 
 class RacingEnv(gym.Env):
@@ -77,7 +86,7 @@ class RacingEnv(gym.Env):
         self.cfg = config or EnvConfig()
         for t in self.cfg.tracks:
             if t not in available_tracks():
-                raise ValueError(f"Trať '{t}' neexistuje. Dostupné: {available_tracks()}")
+                raise ValueError(f"Track '{t}' does not exist. Available: {available_tracks()}")
         self.render_mode = render_mode
         self.ray_angles = np.radians(self.cfg.ray_angles_deg)
         n_obs = len(self.ray_angles) + 7 + (3 * self.cfg.corner_count if self.cfg.corner_markers else 0)
@@ -107,7 +116,7 @@ class RacingEnv(gym.Env):
         self.car.reset(p0[0], p0[1], pos0.heading, speed=float(options.get("start_speed", 0.0)))
         self.pos = pos0
         self.time = 0.0
-        self.progress = 0.0          # ujeto po trati od startu [m] (dozadu = záporně)
+        self.progress = 0.0          # distance along the track since the start [m] (backwards = negative)
         self.lap_start_time = 0.0
         self.laps_done = 0
         self.lap_valid = True
@@ -136,7 +145,7 @@ class RacingEnv(gym.Env):
         self.progress += ds
         self.time += cfg.dt
 
-        # mimo trať = všechna kola za čárou (střed auta dál než půl šířky auta za okrajem)
+        # off track = all wheels over the line (car centre further than half the car width past the edge)
         half_w = cfg.car.width / 2
         self.offtrack = new_pos.lateral > new_pos.w_left + half_w or new_pos.lateral < -(new_pos.w_right + half_w)
 
@@ -150,11 +159,11 @@ class RacingEnv(gym.Env):
             if cfg.offtrack == "terminate":
                 reward -= r.crash
                 terminated = True
-        if cfg.offtrack == "terminate" and self.progress < -30:  # jede pozpátku
+        if cfg.offtrack == "terminate" and self.progress < -30:  # driving backwards
             reward -= r.crash
             terminated = True
 
-        # dokončené kolo
+        # lap completed
         if self.progress >= t.length * (self.laps_done + 1):
             lap_completed = True
             self.last_lap = self.time - self.lap_start_time
@@ -169,7 +178,7 @@ class RacingEnv(gym.Env):
 
         self.stuck = self.stuck + cfg.dt if car.speed < 2.0 else 0.0
         if self.stuck > cfg.stuck_time and not terminated:
-            # zastavení = selhání jako vyjetí z trati (konec jízdy s penalizací, ne jen "došel čas")
+            # stopping = a failure like leaving the track (run ends with a penalty, not just "time ran out")
             reward -= r.stuck
             terminated = True
         elif self.time >= cfg.max_time:
@@ -190,7 +199,7 @@ class RacingEnv(gym.Env):
             car.u / 100.0,
             car.w / 10.0,
             car.yaw_rate / 2.0,
-            car.steer / np.radians(cfg.car.max_steer_deg),
+            float(np.clip(car.steer / car.steer_limit(cfg.grip), -2.0, 2.0)),  # fraction of full lock
             wrap_angle(car.yaw - self.pos.heading) / np.pi,
             min(car.grip_usage, 2.0) / 2.0,
             cfg.grip,
@@ -201,8 +210,8 @@ class RacingEnv(gym.Env):
         return np.clip(obs, -2.0, 2.0)
 
     def _corner_obs(self) -> list[float]:
-        """Pro každou z dalších zatáček: [vzdálenost (0 = jsem v ní, 1 = daleko), směr (+1 vlevo / -1 vpravo),
-        ostrost (1 = vlásenka r<=25 m, 0.25 = r 100 m)]. Rychlost si AI musí odvodit sama (i podle přilnavosti)."""
+        """For each of the next corners: [distance (0 = in it, 1 = far), direction (+1 left / -1 right),
+        sharpness (1 = hairpin r<=25 m, 0.25 = r 100 m)]. The AI has to work out the speed itself (incl. grip)."""
         cfg = self.cfg
         out = []
         nxt = self.track.next_corners(self.pos.s, cfg.corner_count, cfg.corner_radius)
@@ -231,7 +240,7 @@ class RacingEnv(gym.Env):
 
     # ------------------------------------------------------------------
     def car_view(self, color=(230, 40, 40), name="", rays=True):
-        """Data pro vykreslení tohoto auta (renderer umí vykreslit víc aut najednou)."""
+        """Data for drawing this car (the renderer can draw several cars at once)."""
         car = self.car
         ends = None
         if rays:
@@ -246,7 +255,7 @@ class RacingEnv(gym.Env):
         return {
             **info,
             "grip_usage": car.grip_usage,
-            "steer": car.steer / np.radians(self.cfg.car.max_steer_deg),
+            "steer": car.steer / car.steer_limit(self.cfg.grip),
             "pedal": car.pedal,
             "g_lat": car.a_lat / 9.81,
             "g_long": car.a_long / 9.81,
@@ -257,14 +266,14 @@ class RacingEnv(gym.Env):
         }
 
     def render(self):
-        """V režimu "human" se volá sám při každém kroku. Doplňkový text na obrazovce:
-        nastav `env.overlay_lines` (řádky na palubní desce) a `env.overlay_message` (hláška uprostřed)."""
+        """In "human" mode it is called on every step. Extra text on screen:
+        set `env.overlay_lines` (dashboard lines) and `env.overlay_message` (message in the middle)."""
         if self.render_mode is None:
             return None
         if self.renderer is None:
             from .render import Renderer
             self.renderer = Renderer(human=self.render_mode == "human")
-        msg = self.overlay_message or ("MIMO TRAŤ - kolo neplatné" if self.offtrack else None)
+        msg = self.overlay_message or ("OFF TRACK - lap invalid" if self.offtrack else None)
         boards = self.track.boards(self.cfg.corner_radius) if self.cfg.corner_markers else None
         return self.renderer.draw(self.track, [self.car_view()], hud=self.hud(self.overlay_lines), message=msg,
                                   boards=boards,

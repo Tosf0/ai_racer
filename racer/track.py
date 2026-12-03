@@ -1,7 +1,7 @@
-"""Závodní trať z databáze TUMFTM (středová čára + šířka vlevo/vpravo, bod zhruba po 5 m).
+"""Race track from the TUMFTM database (centre line + width left/right, a point roughly every 5 m).
 
-Zdroj dat: https://github.com/TUMFTM/racetrack-database (LGPL-3.0, viz tracks/LICENSE_TUMFTM.txt)
-Novou trať přidáš tak, že její CSV nakopíruješ do složky tracks/.
+Data source: https://github.com/TUMFTM/racetrack-database (LGPL-3.0, see tracks/LICENSE_TUMFTM.txt)
+To add a new track, copy its CSV into the tracks/ folder.
 """
 import json
 from dataclasses import dataclass
@@ -17,8 +17,8 @@ def available_tracks() -> list[str]:
 
 
 def track_info(name: str | None = None) -> dict:
-    """Popisky tratí z tracks/tracks.json: {"name": celý název, "location": lokalita, "f1": v kalendáři F1}.
-    Bez argumentu vrátí popisky všech dostupných tratí. Chybějící trať dostane název podle souboru."""
+    """Track labels from tracks/tracks.json: {"name": full name, "location": location, "f1": in the F1 calendar}.
+    Without an argument, returns the labels of all available tracks. A missing track is named after its file."""
     meta_file = TRACKS_DIR / "tracks.json"
     meta = json.loads(meta_file.read_text(encoding="utf-8")) if meta_file.exists() else {}
     get = lambda n: {"name": n, "location": "", "f1": False, **meta.get(n, {})}
@@ -35,27 +35,27 @@ def _cross(a, b):
 
 @dataclass
 class Corner:
-    """Zatáčka nalezená automaticky ze zakřivení trati."""
-    entry_s: float      # kde zatáčka začíná [m od startu]
-    length: float       # délka zatáčky [m]
-    apex_s: float       # nejostřejší místo (vrchol)
-    min_radius: float   # nejmenší poloměr [m] - čím menší, tím ostřejší
-    direction: int      # +1 = doleva, -1 = doprava
-    gap_before: float   # délka rovinky před zatáčkou (od konce předchozí) [m]
+    """A corner found automatically from the track curvature."""
+    entry_s: float      # where the corner starts [m from the start]
+    length: float       # corner length [m]
+    apex_s: float       # sharpest point (apex)
+    min_radius: float   # smallest radius [m] - the smaller, the sharper
+    direction: int      # +1 = left, -1 = right
+    gap_before: float   # length of the straight before the corner (from the end of the previous one) [m]
 
 
-BOARD_DISTANCES = (300, 200, 100)  # brzdné tabule před zatáčkou [m]
+BOARD_DISTANCES = (300, 200, 100)  # braking boards before a corner [m]
 
 
 @dataclass
 class TrackPos:
-    """Kde na trati se něco nachází."""
-    idx: int          # index úseku středové čáry
-    s: float          # vzdálenost od startu po středové čáře [m]
-    lateral: float    # boční odchylka od středu [m], + = vlevo
-    w_left: float     # šířka trati vlevo od středu v tomto místě [m]
-    w_right: float    # šířka trati vpravo od středu [m]
-    heading: float    # směr trati v tomto místě [rad]
+    """Where on the track something is."""
+    idx: int          # index of the centre line segment
+    s: float          # distance from the start along the centre line [m]
+    lateral: float    # lateral offset from the centre [m], + = left
+    w_left: float     # track width left of the centre at this point [m]
+    w_right: float    # track width right of the centre [m]
+    heading: float    # track direction at this point [rad]
 
 
 class Track:
@@ -74,14 +74,14 @@ class Track:
         self.s = np.concatenate([[0.0], np.cumsum(self.seg_len)[:-1]])
         self.length = float(self.seg_len.sum())
 
-        # okraje trati: normála v bodě = průměr sousedních úseků (hladší okraje)
+        # track edges: the normal at a point = average of the neighbouring segments (smoother edges)
         t_pt = self.tangent + np.roll(self.tangent, 1, axis=0)
         t_pt /= np.linalg.norm(t_pt, axis=1, keepdims=True)
-        normal = np.stack([-t_pt[:, 1], t_pt[:, 0]], axis=1)  # ukazuje doleva
+        normal = np.stack([-t_pt[:, 1], t_pt[:, 0]], axis=1)  # points to the left
         self.left = self.center + normal * self.w_left[:, None]
         self.right = self.center - normal * self.w_right[:, None]
 
-        # zakřivení [1/m] (+ = levotočivá), vyhlazené přes ~25 m
+        # curvature [1/m] (+ = left-hand), smoothed over ~25 m
         dh = wrap_angle(self.heading - np.roll(self.heading, 1))
         k = dh / (0.5 * (self.seg_len + np.roll(self.seg_len, 1)))
         win = 5
@@ -90,15 +90,15 @@ class Track:
 
     # ------------------------------------------------------------------
     def find_corners(self, radius: float = 150.0, merge_gap: float = 20.0, min_length: float = 15.0):
-        """Najde zatáčky = souvislé úseky s poloměrem < `radius` a stejným směrem.
-        Úseky stejného směru oddělené méně než `merge_gap` m spojí, kratší než `min_length` m zahodí."""
+        """Find corners = continuous sections with a radius < `radius` and the same direction.
+        Same-direction sections less than `merge_gap` m apart are merged, ones shorter than `min_length` m dropped."""
         k = self.curvature
         sharp = np.abs(k) > 1.0 / radius
         if sharp.all() or not sharp.any():
             return []
-        start = int(np.argmin(sharp))  # začneme na rovném místě, ať se zatáčka přes start nerozdělí
+        start = int(np.argmin(sharp))  # start at a straight point, so no corner is split across the start
         order = (start + np.arange(self.n)) % self.n
-        runs = []  # [první index, poslední index, směr] v pořadí od `start`
+        runs = []  # [first index, last index, direction] in order from `start`
         for i in order:
             if not sharp[i]:
                 continue
@@ -124,7 +124,7 @@ class Track:
         return corners
 
     def corner_arrays(self, radius: float = 150.0):
-        """Zatáčky jako numpy pole (rychlé hledání dalších zatáček za jízdy), s cache."""
+        """Corners as numpy arrays (fast lookup of the next corners while driving), cached."""
         cache = self.__dict__.setdefault("_corner_cache", {})
         if radius not in cache:
             cs = self.find_corners(radius)
@@ -137,8 +137,8 @@ class Track:
         return cache[radius]
 
     def next_corners(self, s: float, count: int = 2, radius: float = 150.0):
-        """Vrátí `count` nejbližších zatáček před autem: seznam (vzdálenost k začátku [m], Corner).
-        Když auto v zatáčce právě je, má vzdálenost 0."""
+        """Return the `count` nearest corners ahead of the car: list of (distance to the start [m], Corner).
+        When the car is inside a corner, its distance is 0."""
         cs, a = self.corner_arrays(radius)
         if not cs:
             return []
@@ -148,8 +148,8 @@ class Track:
         return [(float(d[i]), cs[i]) for i in order]
 
     def boards(self, radius: float = 150.0, offset: float = 3.0):
-        """Brzdné tabule 300/200/100 m před zatáčkami, na vnější straně trati.
-        Tabule se dá jen tam, kde je před zatáčkou dost dlouhá rovinka. Vrací [(x, y, text)]."""
+        """Braking boards 300/200/100 m before corners, on the outside of the track.
+        A board is placed only where the straight before the corner is long enough. Returns [(x, y, text)]."""
         out = []
         for c in self.corner_arrays(radius)[0]:
             for dist in BOARD_DISTANCES:
@@ -157,15 +157,15 @@ class Track:
                     continue
                 s = (c.entry_s - dist) % self.length
                 i = int(np.searchsorted(self.s, s, side="right") - 1)
-                normal = np.array([-self.tangent[i, 1], self.tangent[i, 0]])  # doleva
-                side = -c.direction  # vnější strana zatáčky
+                normal = np.array([-self.tangent[i, 1], self.tangent[i, 0]])  # to the left
+                side = -c.direction  # outside of the corner
                 w = self.w_left[i] if side > 0 else self.w_right[i]
                 p = self.point_at(s) + normal * side * (w + offset)
                 out.append((float(p[0]), float(p[1]), str(dist // 100)))
         return out
 
     def project(self, p, hint: int | None = None, back: int = 10, ahead: int = 40) -> TrackPos:
-        """Najde nejbližší místo na středové čáře. `hint` = poslední známý úsek (rychlé lokální hledání)."""
+        """Find the nearest point on the centre line. `hint` = last known segment (fast local search)."""
         idx = np.arange(self.n) if hint is None else (hint + np.arange(-back, ahead)) % self.n
         a, d, L = self.center[idx], self.tangent[idx], self.seg_len[idx]
         rel = p - a
@@ -184,21 +184,21 @@ class Track:
         )
 
     def point_at(self, s: float) -> np.ndarray:
-        """Bod na středové čáře ve vzdálenosti s od startu."""
+        """Point on the centre line at distance s from the start."""
         s %= self.length
         i = int(np.searchsorted(self.s, s, side="right") - 1)
         return self.center[i] + self.tangent[i] * (s - self.s[i])
 
     def raycast(self, origin, angles, max_range: float, hint: int, back: int = 30, ahead: int = 110):
-        """Vzdálenost od `origin` k okraji trati ve směrech `angles` (paprsky senzorů).
-        Kontroluje jen okraje v okolí auta (~150 m za ním, ~550 m před ním)."""
+        """Distance from `origin` to the track edge in the directions `angles` (sensor rays).
+        Checks only the edges around the car (~150 m behind it, ~550 m ahead)."""
         idx = (hint + np.arange(-back, ahead)) % self.n
         nxt = (idx + 1) % self.n
         A = np.concatenate([self.left[idx], self.right[idx]])
         E = np.concatenate([self.left[nxt], self.right[nxt]]) - A
         R = np.stack([np.cos(angles), np.sin(angles)], axis=1)
         AO = A - origin
-        # průsečík paprsku o + t*r s úsečkou a + u*e
+        # intersection of the ray o + t*r with the segment a + u*e
         denom = R[:, None, 0] * E[None, :, 1] - R[:, None, 1] * E[None, :, 0]
         with np.errstate(divide="ignore", invalid="ignore"):
             t = (AO[None, :, 0] * E[None, :, 1] - AO[None, :, 1] * E[None, :, 0]) / denom

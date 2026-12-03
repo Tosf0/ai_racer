@@ -1,6 +1,6 @@
-"""Běhy tréninku - čte models/<běh>/events.jsonl průběžně (jen nově připsané řádky).
+"""Training runs - reads models/<run>/events.jsonl incrementally (only newly appended lines).
 
-Starší běhy bez events.jsonl se při prvním načtení samy převedou (migrate_logs.py), pokud už neběží.
+Older runs without events.jsonl convert themselves on first load (migrate_logs.py), unless they are still running.
 """
 from __future__ import annotations
 
@@ -28,12 +28,12 @@ class RunStore:
         self.dir = models_dir
         self.lock = threading.Lock()
         self.entries: dict[str, _Entry] = {}
-        self.legacy: dict[str, dict] = {}  # starý formát, ještě běží -> jen základní info
+        self.legacy: dict[str, dict] = {}  # old format, still running -> basic info only
         self.version = 0
         self._last = 0.0
 
     def refresh(self, force: bool = False) -> int:
-        """Dočte nové události všech běhů. Vrací verzi (zvýší se, když se cokoli změnilo)."""
+        """Read new events of all runs. Returns a version (it increases when anything changed)."""
         with self.lock:
             if not force and time.time() - self._last < self.MIN_REFRESH_S:
                 return self.version
@@ -52,7 +52,7 @@ class RunStore:
                 self.legacy.pop(d.name, None)
                 size = f.stat().st_size
                 e = self.entries.get(d.name)
-                if e is None or size < e.offset:  # nový běh / soubor přepsaný (--overwrite, migrace)
+                if e is None or size < e.offset:  # new run / file rewritten (--overwrite, migration)
                     e = self.entries[d.name] = _Entry(RunState(d.name))
                     changed = True
                 if size != e.size:
@@ -64,7 +64,7 @@ class RunStore:
             for name in set(self.entries) - seen:
                 del self.entries[name]
                 changed = True
-            # stav "running" -> "stopped" se mění i bez nových událostí (vypršení)
+            # the status "running" -> "stopped" changes even without new events (timeout)
             statuses = tuple((n, e.state.status()) for n, e in self.entries.items())
             if changed or statuses != getattr(self, "_statuses", None):
                 self._statuses = statuses
@@ -72,7 +72,7 @@ class RunStore:
             return self.version
 
     def _legacy(self, d: Path) -> bool:
-        """Starý běh: převést, pokud doběhl. Vrací True, když se něco změnilo."""
+        """Old run: convert it if it has finished. Returns True when something changed."""
         if not (d / "run_info.json").exists():
             return False
         import migrate_logs
@@ -84,15 +84,15 @@ class RunStore:
             return False
         try:
             migrate_logs.migrate(d)
-        except Exception as ex:  # rozbitý starý běh nesmí shodit server
-            print(f"Převod běhu {d.name} selhal: {ex}")
+        except Exception as ex:  # a broken old run must not bring the server down
+            print(f"Converting run {d.name} failed: {ex}")
         return True
 
     def get(self, name: str) -> RunState:
         self.refresh()
         e = self.entries.get(name)
         if e is None:
-            raise ValueError(f"Neznámý běh: {name}")
+            raise ValueError(f"Unknown run: {name}")
         return e.state
 
     def states(self) -> list[RunState]:
@@ -135,6 +135,7 @@ def summary(st: RunState) -> dict:
         "updated": st.last_ts,
         "corner_markers": cfg.get("env", {}).get("corner_markers", True),
         "grip": cfg.get("env", {}).get("grip", 1.0),
+        "steer_mode": cfg.get("env", {}).get("steer_mode", "fixed"),
         "n_envs": cfg.get("training", {}).get("n_envs"),
         "train_tracks": tr.get("train", []),
         "tracks": tracks,
@@ -150,13 +151,13 @@ def summary(st: RunState) -> dict:
 
 
 def legacy_summary(name: str, info: dict) -> dict:
-    """Běh ve starém formátu, který ještě běží - podrobnosti budou až po jeho převodu."""
+    """A run in the old format that is still running - details only after it is converted."""
     heldout = info.get("heldout_tracks", [])
     return {
         "name": name, "status": "running", "step": 0, "total_steps": info.get("total_steps", 0), "fps": 0,
         "eta_s": None, "elapsed_s": None, "started": None, "updated": None,
         "corner_markers": info.get("corner_markers", True), "grip": info.get("grip", 1.0),
-        "n_envs": info.get("n_envs"), "train_tracks": info.get("tracks", []),
+        "steer_mode": "fixed", "n_envs": info.get("n_envs"), "train_tracks": info.get("tracks", []),
         "tracks": info.get("eval_tracks", []) + heldout, "heldout": heldout, "best": {}, "last_eval": None,
         "n_evals": 0, "models": [], "error": None, "migrated": False, "legacy": True,
     }

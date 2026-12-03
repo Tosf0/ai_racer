@@ -1,4 +1,4 @@
-"""Závod: autopiloti a modely na jedné trati (auta jedou jako duchové - nesrazí se)."""
+"""Race: autopilots and models on one track (the cars drive as ghosts - they don't collide)."""
 import numpy as np
 from pydantic import BaseModel, Field
 
@@ -6,22 +6,22 @@ from .. import blocks as B
 from ..jobs import TaskContext, task
 from ..services.models import load_model, model_path, run_config
 from ..services.references import BOTS
-from racer import EnvConfig, RacingEnv, available_tracks, track_info
+from racer import EnvConfig, RacingEnv, available_tracks, run_env_kwargs, track_info
 
-# Pravidla závodu
-OFFTRACK_DNF_AFTER = 5.0      # s nepřetržitě mimo trať -> DNF; krátký výlet nevadí (kolo je jen neplatné)
-STUCK_DNF_AFTER = 5.0         # s stání (< 2 m/s) -> DNF
-TIME_LIMIT_PER_LAP = 300.0    # s na kolo, pak DNF (časový limit)
+# Race rules
+OFFTRACK_DNF_AFTER = 5.0      # s continuously off track -> DNF; a short excursion is fine (the lap is just invalid)
+STUCK_DNF_AFTER = 5.0         # s standing (< 2 m/s) -> DNF
+TIME_LIMIT_PER_LAP = 300.0    # s per lap, then DNF (time limit)
 
-GRIP_OPTIONS = [{"value": 1.0, "label": "Sucho"}, {"value": 0.85, "label": "Vlhko"}, {"value": 0.7, "label": "Mokro"}]
+GRIP_OPTIONS = [{"value": 1.0, "label": "Dry"}, {"value": 0.85, "label": "Damp"}, {"value": 0.7, "label": "Wet"}]
 
 
 class Params(BaseModel):
-    track: str = Field("Spa", title="Trať", json_schema_extra={"x-source": "tracks"})
-    laps: int = Field(1, ge=1, le=10, title="Počet kol")
-    grip: float = Field(1.0, ge=0.3, le=1.5, title="Počasí", json_schema_extra={"x-options": GRIP_OPTIONS})
-    entrants: list[str] = Field(min_length=1, title="Jezdci",
-                                description='"autopilot", "autopilot_pro" nebo "<běh>/best_model" | "<běh>/final_model"',
+    track: str = Field("Spa", title="Track", json_schema_extra={"x-source": "tracks"})
+    laps: int = Field(1, ge=1, le=10, title="Laps")
+    grip: float = Field(1.0, ge=0.3, le=1.5, title="Weather", json_schema_extra={"x-options": GRIP_OPTIONS})
+    entrants: list[str] = Field(min_length=1, title="Drivers",
+                                description='"autopilot", "autopilot_pro" or "<run>/best_model" | "<run>/final_model"',
                                 json_schema_extra={"x-source": "race_entrants"})
 
 
@@ -35,20 +35,19 @@ def _make_car(e: str, track: str, laps: int, grip: float) -> dict:
         return {"id": e, "label": label, "color_key": e, "env": env, "pilot": cls(env.track, env.cfg.car, grip=grip)}
     run, _, model = e.partition("/")
     path = model_path(run, model)
-    markers = run_config(run).get("env", {}).get("corner_markers", True)
-    env = RacingEnv(EnvConfig(**base, corner_markers=markers))
+    env = RacingEnv(EnvConfig(**base, **run_env_kwargs(run_config(run).get("env"))))
     obs, _ = env.reset(options={"track": track, "start_s": 0.0})
-    return {"id": e, "label": run + ("" if model == "best_model" else " (konečný)"), "color_key": run, "env": env,
+    return {"id": e, "label": run + ("" if model == "best_model" else " (final)"), "color_key": run, "env": env,
             "model": load_model(path), "obs": obs}
 
 
-@task("race", kind="race", title="Závod",
-      description="Závod autopilotů a natrénovaných modelů. Závod se celý spočítá a frontend ho pak přehraje.",
+@task("race", kind="race", title="Race",
+      description="Race of the autopilots and trained models. The whole race is computed, then the frontend replays it.",
       params=Params)
 def race(p: Params, ctx: TaskContext) -> dict:
     if p.track not in available_tracks():
-        raise ValueError(f"Neznámá trať: {p.track}")
-    ctx.progress(0, "načítám modely")
+        raise ValueError(f"Unknown track: {p.track}")
+    ctx.progress(0, "loading models")
     cars = [_make_car(e, p.track, p.laps, p.grip) for e in p.entrants]
     dt = cars[0]["env"].cfg.dt
     max_steps = int(p.laps * TIME_LIMIT_PER_LAP / dt)
@@ -59,10 +58,10 @@ def race(p: Params, ctx: TaskContext) -> dict:
     for step in range(max_steps):
         active = [c for c in cars if c["finish"] is None and c["dnf"] is None]
         if not active:
-            break  # všichni v cíli nebo odstoupili
+            break  # everybody finished or retired
         if step % 200 == 0:
             lead = max(c["env"].progress for c in cars) / race_len
-            ctx.progress(lead, f"simuluji · {step * dt:.0f} s závodu")
+            ctx.progress(lead, f"simulating · {step * dt:.0f} s of the race")
         for c in cars:
             env = c["env"]
             if c in active:
@@ -79,12 +78,12 @@ def race(p: Params, ctx: TaskContext) -> dict:
                 c["slow"] = c["slow"] + dt if env.car.speed < 2.0 else 0.0
                 if c["finish"] is None:
                     if env.offtrack and c["off_time"] >= OFFTRACK_DNF_AFTER:
-                        c["dnf"] = f"mimo trať déle než {OFFTRACK_DNF_AFTER:.0f} s"
+                        c["dnf"] = f"off track for more than {OFFTRACK_DNF_AFTER:.0f} s"
                     elif c["slow"] >= STUCK_DNF_AFTER:
-                        c["dnf"] = f"stál déle než {STUCK_DNF_AFTER:.0f} s"
+                        c["dnf"] = f"stood still for more than {STUCK_DNF_AFTER:.0f} s"
                     if c["dnf"]:
                         c["dnf_time"] = round(env.time, 3)
-            # záznam pro přehrávání (auta v cíli / mimo závod stojí na místě až do konce)
+            # record for the replay (cars that finished / retired stand still until the end)
             stopped = c["dnf"] is not None and c not in active
             c["x"].append(round(env.car.x, 2))
             c["y"].append(round(env.car.y, 2))
@@ -94,7 +93,7 @@ def race(p: Params, ctx: TaskContext) -> dict:
             c["off"].append(1 if env.offtrack else 0)
     for c in cars:
         if c["finish"] is None and c["dnf"] is None:
-            c["dnf"], c["dnf_time"] = "časový limit", round(c["env"].time, 3)
+            c["dnf"], c["dnf_time"] = "time limit", round(c["env"].time, 3)
 
     refs = ctx.shared.get("refs", {})
     replay = {
@@ -104,7 +103,7 @@ def race(p: Params, ctx: TaskContext) -> dict:
         "cars": [{k: c[k] for k in ("id", "label", "color_key", "x", "y", "yaw", "v", "p", "off", "laps", "finish",
                                     "dnf", "dnf_time")} for c in cars],
     }
-    weather = "sucho" if p.grip >= 1 else "vlhko" if p.grip >= 0.85 else "mokro"
-    kol = "kolo" if p.laps == 1 else "kola" if p.laps < 5 else "kol"
+    weather = "dry" if p.grip >= 1 else "damp" if p.grip >= 0.85 else "wet"
+    laps = "lap" if p.laps == 1 else "laps"
     name = track_info(p.track)["name"]
-    return B.result(f"{name} · {p.laps} {kol}", [replay], f"{weather} · {len(cars)} jezdců · start z roštu")
+    return B.result(f"{name} · {p.laps} {laps}", [replay], f"{weather} · {len(cars)} drivers · grid start")

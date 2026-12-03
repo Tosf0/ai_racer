@@ -1,5 +1,5 @@
 <script setup lang="ts">
-/** Přehrávání závodu: canvas s auty, pořadí (věž) a výsledky. Závod je celý spočítaný na serveru. */
+/** Race replay: canvas with the cars, standings (tower) and results. The whole race is computed on the server. */
 import { computed, onActivated, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import type { RaceCar, RaceReplayBlock } from '@/api/types'
 import { animationLoop, drawCross, drawTrackBase, fitCamera, fitCanvas, type Camera } from '@/lib/canvas'
@@ -19,7 +19,7 @@ interface CarState { x: number; y: number; yaw: number; v: number; p: number; of
 const canvas = ref<HTMLCanvasElement>()
 const track = shallowRef<PreparedTrack>()
 const error = ref('')
-const t = ref(0) // čas závodu v s
+const t = ref(0) // race time in s
 const playing = ref(true)
 const speed = ref(4)
 const camera = ref('full') // full | leader | car:<i>
@@ -38,7 +38,7 @@ function prepare() {
     let acc = 0
     return { ...c, color: colorFor(c.color_key), lapEnds: c.laps.map((l) => (acc += l.time)) }
   })
-  // "vedoucí" průběh: pro každý krok max. ujetá vzdálenost ze všech aut (pro výpočet ztráty v sekundách)
+  // "leader" progress: for every step the max. distance driven of all cars (for computing the gap in seconds)
   leaderP = new Float64Array(d.steps)
   for (let i = 0; i < d.steps; i++) {
     let m = -Infinity
@@ -73,7 +73,7 @@ function standings(): Row[] {
   const rows: Row[] = cars.map((c, idx) => {
     const s = carState(c, f)
     const lapsDone = c.lapEnds.filter((e) => e <= tt + 1e-9).length
-    let offFor = 0 // jak dlouho už je auto nepřetržitě mimo trať
+    let offFor = 0 // how long the car has been continuously off track
     for (let i = Math.floor(f); i >= 0 && c.off[i]; i--) offFor += d.dt
     return {
       c, idx, s, lapsDone, offFor, gap: 0,
@@ -82,14 +82,14 @@ function standings(): Row[] {
       dnf: c.dnf_time != null && tt >= c.dnf_time,
     }
   })
-  // pořadí: v cíli (podle času) -> jedoucí (podle ujeté vzdálenosti) -> DNF (kdo dojel dál, je výš)
+  // order: finished (by time) -> running (by distance driven) -> DNF (whoever got further is higher)
   const group = (r: Row) => (r.finished ? 0 : r.dnf ? 2 : 1)
   rows.sort((a, b) => group(a) - group(b) || (group(a) === 0 ? a.c.finish! - b.c.finish! : b.s.p - a.s.p))
   const winner = rows.find((r) => r.finished)
   for (const r of rows) {
     if (r.finished && winner) r.gap = r.c.finish! - winner.c.finish!
     else {
-      // kdy byl vedoucí na místě, kde je teď tohle auto -> ztráta v sekundách
+      // when the leader was at the point where this car is now -> gap in seconds
       let lo = 0
       let hi = Math.floor(f)
       while (lo < hi) {
@@ -127,14 +127,14 @@ function draw() {
   const s = cam.s
   const toScreen = drawTrackBase(ctx, tr, cam, W, H, dpr, showLine.value)
 
-  // auta (vedoucí poslední = navrchu)
+  // cars (leader last = on top)
   const labels: { px: number; py: number; c: Car; dnf: boolean }[] = []
   for (const r of [...rows].reverse()) {
     const st = states[r.idx]
     const c = r.c
     const [px, py] = toScreen(st.x, st.y)
     if (r.dnf) {
-      // odstoupil: ztlumené auto s křížkem tam, kde skončilo
+      // retired: a dimmed car with a cross where it stopped
       ctx.globalAlpha = 0.45
       ctx.fillStyle = c.color
       ctx.strokeStyle = INK.surface
@@ -173,7 +173,7 @@ function draw() {
     labels.push({ px, py, c, dnf: false })
   }
 
-  // jmenovky - vedoucí nahoře, další pod ním, když by se překrývaly
+  // name tags - leader on top, the next ones below it when they would overlap
   ctx.font = `600 ${11 * dpr}px system-ui, sans-serif`
   const placed: { x: number; y: number; w: number; h: number }[] = []
   for (const { px, py, c, dnf } of labels.reverse()) {
@@ -186,7 +186,7 @@ function draw() {
     for (let k = 0; k < 24 && hit(); k++) ly += h + 2 * dpr
     placed.push({ x: lx, y: ly, w, h })
     if (ly - (py - 22 * dpr) > 1) {
-      // tenká čára od odsunuté jmenovky k autu
+      // a thin line from a moved name tag to the car
       ctx.strokeStyle = c.color
       ctx.lineWidth = dpr
       ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(lx, ly + h / 2); ctx.stroke()
@@ -205,13 +205,13 @@ function draw() {
 
   const now = performance.now()
   if (!playing.value || now - lastTower > 120) {
-    // pořadí stačí ~8x za sekundu
+    // standings are enough ~8x per second
     lastTower = now
     tower.value = rows
   }
 }
 
-// --- ovládání ---
+// --- controls ---
 const scrub = computed({
   get: () => Math.floor(frame()),
   set: (v: number) => { t.value = v * props.block.dt; draw() },
@@ -230,7 +230,7 @@ const focusIdx = computed(() => (camera.value.startsWith('car:') ? +camera.value
 
 function towerGap(r: Row, k: number) {
   if (r.dnf) return 'DNF'
-  if (k === 0) return r.finished ? fmtLap(r.c.finish) : 'Vede'
+  if (k === 0) return r.finished ? fmtLap(r.c.finish) : 'Leader'
   return r.gap < 0.0005 ? '+0.000' : `+${r.gap.toFixed(3)}`
 }
 const lapOf = (r: Row) => {
@@ -249,7 +249,7 @@ const results = computed(() => {
     .map((c) => ({ c, best: best(c) }))
 })
 
-// --- životní cyklus ---
+// --- lifecycle ---
 let stopLoop = () => {}
 const resize = () => { if (canvas.value) { fitCanvas(canvas.value); draw() } }
 
@@ -283,7 +283,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('resize', resize)
 })
 watch(() => props.block, load)
-onActivated(resize) // stránka v KeepAlive se vrátila -> canvas měl nulovou velikost
+onActivated(resize) // the page in KeepAlive came back -> the canvas had zero size
 watch([camera, showLine], draw)
 </script>
 
@@ -291,7 +291,7 @@ watch([camera, showLine], draw)
   <div class="replay">
     <div class="card stage">
       <div class="stage-head">
-        <div class="stage-sub">kolečko myši = přiblížení · klik na jezdce v pořadí = kamera na něj</div>
+        <div class="stage-sub">mouse wheel = zoom · click a driver in the standings = camera on them</div>
         <div class="race-clock">{{ fmtLap(t) }}</div>
       </div>
       <div class="canvas-wrap">
@@ -299,45 +299,45 @@ watch([camera, showLine], draw)
         <div v-if="error" class="stage-empty">{{ error }}</div>
       </div>
       <div class="controls">
-        <button class="btn-icon" :title="playing ? 'Pauza' : 'Přehrát'" @click="togglePlay">{{ playing ? '❚❚' : '▶' }}</button>
-        <input v-model.number="scrub" type="range" min="0" :max="block.steps - 1" aria-label="Čas závodu">
-        <select v-model.number="speed" aria-label="Rychlost přehrávání">
+        <button class="btn-icon" :title="playing ? 'Pause' : 'Play'" @click="togglePlay">{{ playing ? '❚❚' : '▶' }}</button>
+        <input v-model.number="scrub" type="range" min="0" :max="block.steps - 1" aria-label="Race time">
+        <select v-model.number="speed" aria-label="Playback speed">
           <option v-for="s in [1, 2, 4, 8, 16]" :key="s" :value="s">{{ s }}×</option>
         </select>
-        <select v-model="camera" aria-label="Kamera">
-          <option value="full">Celá trať</option>
-          <option value="leader">Kamera: vedoucí</option>
-          <option v-for="(c, i) in cars" :key="c.id" :value="`car:${i}`">Kamera: {{ c.label }}</option>
+        <select v-model="camera" aria-label="Camera">
+          <option value="full">Whole track</option>
+          <option value="leader">Camera: leader</option>
+          <option v-for="(c, i) in cars" :key="c.id" :value="`car:${i}`">Camera: {{ c.label }}</option>
         </select>
-        <label><input v-model="showLine" type="checkbox"> ideální stopa</label>
+        <label><input v-model="showLine" type="checkbox"> racing line</label>
       </div>
     </div>
 
     <aside class="card">
-      <h2>Pořadí</h2>
+      <h2>Standings</h2>
       <div class="tower">
         <template v-for="(r, k) in tower" :key="r.idx">
           <div v-if="r.dnf" class="tower-row dnf-row" @click="camera = `car:${r.idx}`">
             <span class="pos">{{ k + 1 }}</span><span class="bar" :style="{ background: r.c.color }"></span>
             <span class="name">{{ r.c.label }}<span class="flag dnf">DNF</span></span><span class="gap">DNF</span>
-            <span class="info">{{ r.c.dnf }} · kolo {{ lapOf(r) }}</span><span class="info2">{{ fmtLap(r.c.dnf_time) }}</span>
+            <span class="info">{{ r.c.dnf }} · lap {{ lapOf(r) }}</span><span class="info2">{{ fmtLap(r.c.dnf_time) }}</span>
           </div>
           <div v-else class="tower-row" :class="{ focus: r.idx === focusIdx && camera !== 'full' }" @click="camera = `car:${r.idx}`">
             <span class="pos">{{ k + 1 }}</span><span class="bar" :style="{ background: r.c.color }"></span>
             <span class="name">{{ r.c.label }}
-              <span v-if="r.finished" class="flag fin">CÍL</span>
-              <span v-else-if="r.s.off" class="flag off">MIMO {{ r.offFor.toFixed(1) }} s</span>
+              <span v-if="r.finished" class="flag fin">FINISH</span>
+              <span v-else-if="r.s.off" class="flag off">OFF {{ r.offFor.toFixed(1) }} s</span>
             </span>
             <span class="gap">{{ towerGap(r, k) }}</span>
-            <span class="info">kolo {{ lapOf(r) }} · {{ r.finished ? '–' : `${Math.round(r.s.v)} km/h` }}</span>
+            <span class="info">lap {{ lapOf(r) }} · {{ r.finished ? '–' : `${Math.round(r.s.v)} km/h` }}</span>
             <span class="info2">{{ r.lastLap ? `${fmtLap(r.lastLap.time)}${r.lastLap.valid ? '' : '*'}` : '–' }}</span>
           </div>
         </template>
       </div>
       <div v-if="results.length" class="results">
-        <h3 class="section">Výsledky</h3>
+        <h3 class="section">Results</h3>
         <table>
-          <thead><tr><th>#</th><th>Jezdec</th><th>Celkem</th><th>Nejl. kolo</th></tr></thead>
+          <thead><tr><th>#</th><th>Driver</th><th>Total</th><th>Best lap</th></tr></thead>
           <tbody>
             <tr v-for="(r, i) in results" :key="r.c.id">
               <td>{{ i + 1 }}</td>
@@ -349,10 +349,10 @@ watch([camera, showLine], draw)
           </tbody>
         </table>
         <p v-if="block.autopilot_ref && block.laps === 1 && block.grip === 1" class="hint">
-          Referenční kolo na suchu: Autopilot {{ fmtLap(block.autopilot_ref) }}<template v-if="block.autopilot_pro_ref">,
+          Dry reference lap: Autopilot {{ fmtLap(block.autopilot_ref) }}<template v-if="block.autopilot_pro_ref">,
             Autopilot Pro {{ fmtLap(block.autopilot_pro_ref) }}</template>
         </p>
-        <p class="hint">* = neplatné kolo (auto vyjelo z trati)</p>
+        <p class="hint">* = invalid lap (the car went off track)</p>
       </div>
     </aside>
   </div>

@@ -1,6 +1,6 @@
-"""Záznam testovacího kola - stejné kolo jako vyhodnocení při tréninku (start z roštu, deterministicky).
+"""Recording of a test lap - the same lap as the evaluation during training (grid start, deterministic).
 
-Používá ho train.py (ukládá trasu každého vyhodnocení) i dashboard (přehrává staré zálohy modelů).
+Used by train.py (saves the trajectory of every evaluation) and by the dashboard (replays old model checkpoints).
 """
 import json
 from pathlib import Path
@@ -9,10 +9,9 @@ import numpy as np
 
 from .env import EnvConfig, RacingEnv
 
-
 def record_lap(model, cfg: EnvConfig, track: str) -> dict:
-    """Odjede jedno kolo z místa a vrátí trasu + výsledek.
-    `model` stačí cokoli s metodou predict(obs, deterministic=True) (např. PPO)."""
+    """Drive one lap from a standing start and return the trajectory + result.
+    `model` can be anything with a predict(obs, deterministic=True) method (e.g. PPO)."""
     env = RacingEnv(cfg)
     obs, _ = env.reset(options={"track": track, "start_s": 0.0})
     xs, ys, vs, ps = [], [], [], []
@@ -26,16 +25,17 @@ def record_lap(model, cfg: EnvConfig, track: str) -> dict:
         ps.append(round(env.progress, 1))
         done = term or trunc
     finished = info["laps_done"] >= 1
+    # end-of-lap reason (runs before 2026-12-04 stored it in Czech - see runlog.normalize_reason)
     if finished:
-        reason = "cíl"
+        reason = "finished"
     elif env.offtrack:
-        reason = "vyjel z trati"
+        reason = "went off track"
     elif env.progress < -30:
-        reason = "jel pozpátku"
+        reason = "drove backwards"
     elif env.stuck > cfg.stuck_time:
-        reason = "zastavil"
+        reason = "stopped"
     else:
-        reason = "časový limit"
+        reason = "time limit"
     res = {
         "track": track, "dt": cfg.dt, "x": xs, "y": ys, "v": vs, "p": ps,
         "finished": finished,

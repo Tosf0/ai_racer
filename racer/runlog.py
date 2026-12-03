@@ -1,24 +1,24 @@
-"""Záznam průběhu tréninku: jeden soubor událostí na běh, models/<běh>/events.jsonl (JSON Lines).
+"""Training run log: one event file per run, models/<run>/events.jsonl (JSON Lines).
 
-Každý řádek je jedna událost (JSON objekt). Soubor se jen připisuje, nic se nepřepisuje, takže:
-  - dá se číst průběžně, i když trénink běží (čtenář si pamatuje, kam až dočetl - read_events(offset)),
-  - po pádu tréninku v něm zůstane všechno až do poslední chvíle,
-  - stav běhu (běží / hotovo / přerušeno / chyba) se nemusí odhadovat - je v událostech.
+Every line is one event (a JSON object). The file is append-only, nothing is rewritten, so:
+  - it can be read while training runs (the reader remembers how far it got - read_events(offset)),
+  - after a crash everything up to the last moment stays in it,
+  - the run status (running / done / interrupted / error) need not be guessed - it is in the events.
 
-Společná pole každé události:
-  v      verze formátu (SCHEMA_VERSION) - při nekompatibilní změně se zvýší
-  ts     čas UTC, ISO-8601 (např. "2026-12-03T14:02:11.123Z")
-  type   typ události:
+Fields common to every event:
+  v      format version (SCHEMA_VERSION) - raised on an incompatible change
+  ts     UTC time, ISO-8601 (e.g. "2026-12-03T14:02:11.123Z")
+  type   event type:
 
-  run_started   run, config{...celé nastavení...}, env{verze knihoven, počítač}, pid, tb_dir
+  run_started   run, config{...all settings...}, env{library versions, computer}, pid, tb_dir
   metrics       step, values{"time/fps": 11400, "rollout/ep_rew_mean": 3.2, "train/entropy_loss": ...}
-                (po každé dávce učení, ~ každé 1-2 s -> slouží zároveň jako "trénink žije")
-  eval          step, best (bool), tracks{<trať>: {finished, lap_time, progress, reason, heldout, traj}}
+                (after every learning batch, ~ every 1-2 s -> also serves as "training is alive")
+  eval          step, best (bool), tracks{<track>: {finished, lap_time, progress, reason, heldout, traj}}
   checkpoint    step, path
-  run_finished  status ("done" | "interrupted" | "error"), step, elapsed_s, error (jen u chyby), models[]
+  run_finished  status ("done" | "interrupted" | "error"), step, elapsed_s, error (only on error), models[]
 
-Pole navíc jsou povolená (čtenář je ignoruje), takže přidat nový údaj nevyžaduje novou verzi.
-Tenhle modul nesmí importovat torch / stable_baselines3 (importuje ho každý proces simulace).
+Extra fields are allowed (readers ignore them), so adding a new value needs no new version.
+This module must not import torch / stable_baselines3 (every simulation process imports it).
 """
 from __future__ import annotations
 
@@ -30,14 +30,24 @@ from pathlib import Path
 
 SCHEMA_VERSION = 1
 EVENTS_FILE = "events.jsonl"
-STALE_AFTER_S = 180  # bez nové události tak dlouho a bez run_finished -> trénink už neběží (pád / zabití)
+STALE_AFTER_S = 180  # no new event for this long and no run_finished -> training is no longer running (crash / kill)
 
 RUN_STATUSES = ("running", "done", "interrupted", "error", "stopped")
-# running      běží (poslední událost je čerstvá)
-# done         doběhl celý
-# interrupted  přerušen ručně (Ctrl+C), final_model uložen
-# error        spadl s chybou (text chyby je v run_finished.error)
-# stopped      zmizel bez rozloučení (zabitý proces, vypnutý počítač...)
+# running      running (the last event is fresh)
+# done         finished completely
+# interrupted  interrupted by hand (Ctrl+C), final_model saved
+# error        crashed with an error (the error text is in run_finished.error)
+# stopped      vanished without a goodbye (killed process, computer switched off...)
+
+
+# End-of-lap reasons ("reason" in eval events). Runs from before 2026-12-04 stored them in Czech.
+LEGACY_REASONS = {"cíl": "finished", "vyjel z trati": "went off track", "jel pozpátku": "drove backwards",
+                  "zastavil": "stopped", "časový limit": "time limit", "nedojel": "did not finish"}
+
+
+def normalize_reason(reason: str | None) -> str | None:
+    """Czech reason from an old run -> English; anything else unchanged."""
+    return LEGACY_REASONS.get(reason, reason) if reason else reason
 
 
 def utc_now() -> str:
@@ -49,23 +59,23 @@ def parse_ts(ts: str) -> float:
 
 
 def _clean(v):
-    """numpy čísla a podobné -> obyčejné JSON hodnoty."""
+    """numpy numbers and the like -> plain JSON values."""
     if isinstance(v, dict):
         return {str(k): _clean(x) for k, x in v.items()}
     if isinstance(v, (list, tuple)):
         return [_clean(x) for x in v]
-    if hasattr(v, "item") and callable(v.item):  # numpy skalár
+    if hasattr(v, "item") and callable(v.item):  # numpy scalar
         v = v.item()
-    if isinstance(v, float) and v != v:  # NaN není platný JSON
+    if isinstance(v, float) and v != v:  # NaN is not valid JSON
         return None
     return v
 
 
 # ----------------------------------------------------------------------------
-# Zápis
+# Writing
 # ----------------------------------------------------------------------------
 class RunLog:
-    """Zapisovač událostí jednoho běhu. Každá událost se hned zapíše na disk (flush)."""
+    """Event writer of one run. Every event is written to disk immediately (flush)."""
 
     def __init__(self, run_dir: Path):
         self.path = Path(run_dir) / EVENTS_FILE
@@ -84,8 +94,8 @@ class RunLog:
 
 
 def make_metrics_writer(run_log: RunLog, skip_prefixes=("eval/",)):
-    """Výstup pro logger stable_baselines3: každý logger.dump() -> událost "metrics".
-    (Třída se vytváří až tady, ať tenhle modul na začátku neimportuje stable_baselines3.)"""
+    """Output for the stable_baselines3 logger: every logger.dump() -> a "metrics" event.
+    (The class is created only here, so this module does not import stable_baselines3 at start.)"""
     from stable_baselines3.common.logger import KVWriter
 
     class JsonlMetricsWriter(KVWriter):
@@ -102,8 +112,8 @@ def make_metrics_writer(run_log: RunLog, skip_prefixes=("eval/",)):
 
 
 def eval_score(tracks: dict) -> tuple:
-    """Pořadí testovacích kol pro výběr best_model (netrénované tratě se nepočítají):
-    1) víc dokončených tratí, 2) menší součet časů na dokončených, 3) dál dojeté nedokončené."""
+    """Ranking of test laps for picking best_model (held-out tracks don't count):
+    1) more tracks finished, 2) lower sum of times on the finished ones, 3) further on the unfinished."""
     n_done, total_time, total_prog = 0, 0.0, 0.0
     for r in tracks.values():
         if r.get("heldout"):
@@ -117,7 +127,7 @@ def eval_score(tracks: dict) -> tuple:
 
 
 def format_eval(tracks: dict) -> str:
-    """Jeden řádek pro člověka: 'Spa 2:03.200 | Monza vyjel po 16 % | RedBullRing* 1:20.250'."""
+    """One line for humans: 'Spa 2:03.200 | Monza went off track at 16 % | RedBullRing* 1:20.250'."""
     parts = []
     for t, r in tracks.items():
         tag = "*" if r.get("heldout") else ""
@@ -125,16 +135,16 @@ def format_eval(tracks: dict) -> str:
             m, s = divmod(r["lap_time"], 60)
             parts.append(f"{t}{tag} {int(m)}:{s:06.3f}")
         else:
-            parts.append(f"{t}{tag} {r.get('reason') or 'nedojel'} po {r['progress'] * 100:.0f} %")
+            parts.append(f"{t}{tag} {normalize_reason(r.get('reason')) or 'did not finish'} at {r['progress'] * 100:.0f} %")
     return " | ".join(parts)
 
 
 # ----------------------------------------------------------------------------
-# Čtení
+# Reading
 # ----------------------------------------------------------------------------
 def read_events(path: Path, offset: int = 0) -> tuple[list[dict], int]:
-    """Přečte události od bajtu `offset`. Vrací (události, nový offset).
-    Nedopsaný poslední řádek (trénink právě zapisuje) se přeskočí a přečte se příště."""
+    """Read events from byte `offset`. Returns (events, new offset).
+    An unfinished last line (training is writing right now) is skipped and read next time."""
     path = Path(path)
     if not path.exists():
         return [], offset
@@ -148,13 +158,13 @@ def read_events(path: Path, offset: int = 0) -> tuple[list[dict], int]:
             try:
                 events.append(json.loads(line))
             except json.JSONDecodeError:
-                pass  # poškozený řádek nesmí shodit čtení celého běhu
+                pass  # a damaged line must not break reading the whole run
     return events, offset + end
 
 
 class RunState:
-    """Souhrn běhu poskládaný z událostí. Umí se průběžně doplňovat (apply) - čtenář drží jeden
-    RunState na běh a přidává jen nové události, nemusí soubor číst celý znovu."""
+    """Run summary built from events. It can be updated incrementally (apply) - a reader keeps one
+    RunState per run and only adds new events, it doesn't have to read the whole file again."""
 
     def __init__(self, name: str):
         self.name = name
@@ -162,10 +172,10 @@ class RunState:
         self.env: dict = {}
         self.started: str | None = None
         self.last_ts: str | None = None
-        self.finished: dict | None = None       # událost run_finished
+        self.finished: dict | None = None       # run_finished event
         self.step = 0
-        self.metrics: dict[str, list] = {}      # klíč -> [[step, hodnota], ...]
-        self.evals: list[dict] = []             # události eval
+        self.metrics: dict[str, list] = {}      # key -> [[step, value], ...]
+        self.evals: list[dict] = []             # eval events
         self.checkpoints: list[dict] = []
         self.migrated = False
 
@@ -182,6 +192,8 @@ class RunState:
             for k, v in ev.get("values", {}).items():
                 self.metrics.setdefault(k, []).append([ev["step"], v])
         elif t == "eval":
+            for r in ev.get("tracks", {}).values():  # old runs stored the reason in Czech
+                r["reason"] = normalize_reason(r.get("reason"))
             self.evals.append(ev)
         elif t == "checkpoint":
             self.checkpoints.append(ev)
@@ -207,7 +219,7 @@ class RunState:
 
 
 def load_run(run_dir: Path) -> RunState | None:
-    """Celý běh najednou (pro jednorázové čtení). Běh bez events.jsonl -> None."""
+    """The whole run at once (for one-off reading). A run without events.jsonl -> None."""
     run_dir = Path(run_dir)
     events, _ = read_events(run_dir / EVENTS_FILE)
     if not events:
@@ -219,7 +231,7 @@ def load_run(run_dir: Path) -> RunState | None:
 
 
 def env_info() -> dict:
-    """Verze knihoven a počítač - ať jde po čase zjistit, v čem běh vznikl."""
+    """Library versions and the computer - so it can be found out later what the run was made with."""
     import platform
     import sys
     info = {"python": sys.version.split()[0], "platform": platform.platform(), "cpu_count": os.cpu_count()}
