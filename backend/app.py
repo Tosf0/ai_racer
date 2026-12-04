@@ -93,18 +93,25 @@ def sse(event: str, data) -> str:
 # ----------------------------------------------------------------------------
 # Live stream
 # ----------------------------------------------------------------------------
-@app.get("/api/live", tags=["live"], summary="Live stream (SSE): system every 2 s, runs/references/jobs on change")
+LIVE_TICK = 0.25         # s; how often the in-memory state (jobs, references) is checked for changes
+SYSTEM_EVERY_TICKS = 8   # system stats every 2 s
+RUNS_EVERY_TICKS = 20    # run files on disk are scanned every 5 s (the dashboard doesn't need to be real-time)
+
+
+@app.get("/api/live", tags=["live"],
+         summary="Live stream (SSE): system every 2 s, runs every 5 s (on change), references/jobs on change")
 async def live(request: Request):
     async def gen():
         seen = {"runs": -1, "refs": -1, "jobs": -1}
         tick = 0
         while not await request.is_disconnected():
-            if tick % 8 == 0:
+            if tick % SYSTEM_EVERY_TICKS == 0:
                 yield sse("system", await asyncio.to_thread(system.system_stats))
-            v = await asyncio.to_thread(state.runs.refresh)
-            if v != seen["runs"]:
-                seen["runs"] = v
-                yield sse("runs", {"version": v, "runs": state.runs.summaries()})
+            if tick % RUNS_EVERY_TICKS == 0:  # scanning the run files on disk is the only expensive check
+                v = await asyncio.to_thread(state.runs.refresh)
+                if v != seen["runs"]:
+                    seen["runs"] = v
+                    yield sse("runs", {"version": v, "runs": state.runs.summaries()})
             if state.refs_version != seen["refs"]:
                 seen["refs"] = state.refs_version
                 yield sse("references", references())
@@ -112,7 +119,7 @@ async def live(request: Request):
                 seen["jobs"] = state.jobs.version
                 yield sse("jobs", [j.info() for j in state.jobs.list()])
             tick += 1
-            await asyncio.sleep(0.25)
+            await asyncio.sleep(LIVE_TICK)
     return StreamingResponse(gen(), media_type="text/event-stream", headers={"Cache-Control": "no-store"})
 
 

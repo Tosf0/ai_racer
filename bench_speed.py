@@ -9,33 +9,40 @@ Don't run anything else heavy during the measurement (not even training).
 import time
 
 import psutil
-import torch
-from stable_baselines3 import PPO
-from stable_baselines3.common.env_util import make_vec_env
-from stable_baselines3.common.vec_env import DummyVecEnv, VecNormalize
-
-from racer.parallel import make_parallel_env
 
 import train as cfg
 from racer import RacingEnv
+from racer.machine import fit_n_envs
+
+# torch / stable_baselines3 are imported only inside functions: simulation processes (spawn) re-import this file
+# as __mp_main__, and importing torch (CUDA DLLs, GBs of memory) in every one of them exhausts the Windows paging file.
 
 
 def make_configs() -> list[tuple[str, int, int]]:
     """(device, network threads, simulations) from the CPU thread count. On 16 threads 8 threads + 28 simulations won."""
+    import torch
+
     n = psutil.cpu_count() or 4
     th = max(1, min(8, n // 2))
     out = [("cpu", t, round(n * 1.75)) for t in sorted({max(1, th // 2), th, min(n, th + 4)})]
     out += [("cpu", th, e) for e in sorted({n // 2, n, round(n * 2.5)}) if e >= 2]
     if torch.cuda.is_available():
         out.append(("cuda", 2, round(n * 1.75)))
+    out = [(d, t, fit_n_envs(e)[0]) for d, t, e in out]  # not more simulations than the free memory allows
     return list(dict.fromkeys(out))
 
 
-CONFIGS = make_configs()
 MEASURED_ROLLOUTS = 3
 
 
 def bench(device: str, threads: int, n_envs: int, subproc: bool = True) -> float:
+    import torch
+    from stable_baselines3 import PPO
+    from stable_baselines3.common.env_util import make_vec_env
+    from stable_baselines3.common.vec_env import DummyVecEnv, VecNormalize
+
+    from racer.parallel import make_parallel_env
+
     torch.set_num_threads(threads)
     env_cfg = cfg.env_config(cfg.CORNER_MARKERS, cfg.resolve_tracks(cfg.TRACKS))
     if subproc:  # the same light processes as in training
@@ -55,9 +62,10 @@ def bench(device: str, threads: int, n_envs: int, subproc: bool = True) -> float
 
 
 if __name__ == "__main__":
-    print(f"{psutil.cpu_count()} CPU threads, {len(CONFIGS)} variants:", flush=True)
+    configs = make_configs()
+    print(f"{psutil.cpu_count()} CPU threads, {len(configs)} variants:", flush=True)
     results = []
-    for conf in CONFIGS:
+    for conf in configs:
         device, threads, n_envs = conf
         fps = bench(device, threads, n_envs)
         label = f"{device:4s} {threads:2d} threads, {n_envs:2d} simulations"

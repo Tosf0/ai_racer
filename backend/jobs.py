@@ -26,11 +26,13 @@ from __future__ import annotations
 
 import multiprocessing as mp
 import queue
+import sys
 import threading
 import time
 import traceback
 import uuid
 from concurrent.futures import Future, ProcessPoolExecutor, ThreadPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
 from dataclasses import dataclass, field
 from typing import Any, Callable, Literal
 
@@ -106,15 +108,18 @@ _w_cancel = None
 def _worker_init(q, cancel):
     global _w_queue, _w_cancel
     _w_queue, _w_cancel = q, cancel
-    import psutil
-    try:  # training has priority
-        psutil.Process().nice(psutil.BELOW_NORMAL_PRIORITY_CLASS if hasattr(psutil, "BELOW_NORMAL_PRIORITY_CLASS")
-                              else 10)
-    except Exception:
-        pass
-    import torch
-    torch.set_num_threads(1)
-    load_tasks()
+    try:
+        import psutil
+        try:  # training has priority
+            psutil.Process().nice(psutil.BELOW_NORMAL_PRIORITY_CLASS if hasattr(psutil, "BELOW_NORMAL_PRIORITY_CLASS")
+                                  else 10)
+        except Exception:
+            pass
+        load_tasks()  # torch is NOT imported here (~0.4 GB RAM / 1.1 GB commit per worker); load_model() does it on first use
+    except BaseException:  # otherwise the pool only reports a nameless "BrokenProcessPool" - show the real cause
+        print("[backend] worker process failed to start:", file=sys.stderr)
+        traceback.print_exc()
+        raise
 
 
 def _worker_run(task_id: str, job_id: str, params: dict, shared: dict) -> dict:
@@ -178,13 +183,45 @@ class JobManager:
         self._mgr = ctx.Manager()
         self._queue = self._mgr.Queue()
         self._cancel = self._mgr.dict()
-        self.pool = ProcessPoolExecutor(workers, mp_context=ctx, initializer=_worker_init,
-                                        initargs=(self._queue, self._cancel))
+        self._workers, self._ctx = workers, ctx
+        self.pool = self._new_pool()
         self.threads = ThreadPoolExecutor(4, thread_name_prefix="inline-job")
         self._stop = threading.Event()
         threading.Thread(target=self._listen, daemon=True, name="job-listener").start()
 
     # --- public ---
+    def _new_pool(self) -> ProcessPoolExecutor:
+        return ProcessPoolExecutor(self._workers, mp_context=self._ctx, initializer=_worker_init,
+                                   initargs=(self._queue, self._cancel))
+
+    def _check_memory(self):
+        """A worker process that loads a model imports torch (~0.5 GB RAM, ~1.1 GB commit). If it would not fit into the free memory
+        (typically training running at the same time on an 8 GB computer), refuse the job with a clear message instead
+        of letting Windows kill the process (WinError 1455) and break the pool."""
+        from racer.machine import TORCH_COMMIT_MB, TORCH_RAM_MB, free_memory
+        existing = len(getattr(self.pool, "_processes", None) or {})
+        busy = sum(1 for j in list(self.jobs.values())
+                   if j.status not in TERMINAL and j.future is not None and TASKS[j.task].executor == "process")
+        if existing >= self._workers or busy < existing:
+            return  # no new process will start (all exist already / an idle one is free) -> no new memory needed
+        ram, commit = free_memory()
+        if ram < TORCH_RAM_MB * 0.8 or (commit is not None and commit < TORCH_COMMIT_MB):
+            raise JobError(f"Not enough free memory to start another worker process ({ram:.0f} MB RAM"
+                           + (f", {commit:.0f} MB paging file" if commit is not None else "") +
+                           f" free, ~{TORCH_RAM_MB} MB needed). Close other programs or wait for the running "
+                           "job / training to finish.", 503)
+
+    def _pool_submit(self, fn, *args) -> Future:
+        """Submit to the worker pool. If a worker died (out of memory, crash), the whole pool is permanently broken
+        -> create a new one instead of failing every following request until the server restarts."""
+        with self.lock:
+            try:
+                return self.pool.submit(fn, *args)
+            except BrokenProcessPool:
+                self.pool.shutdown(wait=False, cancel_futures=True)
+                self.pool = self._new_pool()
+                return self.pool.submit(fn, *args)
+
     def submit(self, task_id: str, params: dict) -> Job:
         t = TASKS.get(task_id)
         if t is None:
@@ -198,10 +235,17 @@ class JobManager:
             self.jobs[job.id] = job
             self._prune()
         shared = self._shared()
+        if t.executor == "process":
+            try:
+                self._check_memory()
+            except JobError:
+                with self.lock:
+                    self.jobs.pop(job.id, None)
+                raise
         if t.executor == "inline":
             job.future = self.threads.submit(self._run_inline, t, job, p, shared)
         else:
-            job.future = self.pool.submit(_worker_run, t.id, job.id, job.params, shared)
+            job.future = self._pool_submit(_worker_run, t.id, job.id, job.params, shared)
         job.future.add_done_callback(lambda f, j=job: self._finish(j, f))
         self._touch(job)
         return job
@@ -228,7 +272,7 @@ class JobManager:
         return job
 
     def call_in_worker(self, fn_path: str, *args) -> Future:
-        return self.pool.submit(_worker_call, fn_path, *args)
+        return self._pool_submit(_worker_call, fn_path, *args)
 
     def shutdown(self):
         self._stop.set()
@@ -266,6 +310,10 @@ class JobManager:
                 job.message = None
             elif isinstance(exc, Cancelled) or type(exc).__name__ == "Cancelled":
                 job.status, job.message = "cancelled", None
+            elif isinstance(exc, BrokenProcessPool):
+                job.status = "error"
+                job.error = ("The worker process crashed (most likely out of memory - see the paging file / free RAM; "
+                             "check the server console for details). Run the job again.")
             else:
                 job.status = "error"
                 job.error = str(exc) if isinstance(exc, ValueError) else f"{type(exc).__name__}: {exc}"

@@ -5,15 +5,24 @@ from pathlib import Path
 from ..paths import MODELS
 
 MODEL_FILES = ("best_model", "final_model")
+MAX_CACHED = 6
 _cache: dict[str, tuple[float, object]] = {}
 
 
 def load_model(path: Path):
+    import torch
     from stable_baselines3 import PPO
+    torch.set_num_threads(1)  # a worker must not compete with training (torch is imported only here, on first use)
     m = path.stat().st_mtime
     key = str(path)
     if key not in _cache or _cache[key][0] != m:
-        _cache[key] = (m, PPO.load(path, device="cpu"))
+        # The learning-rate / clip schedules are saved as pickled lambdas. Their bytecode is tied to the Python version
+        # that trained the model - loading a model trained on 3.12 under 3.13 crashes the whole process (access
+        # violation, "worker process crashed"). Inference does not use them, so they are replaced.
+        _cache[key] = (m, PPO.load(path, device="cpu", custom_objects={
+            "learning_rate": 0.0, "lr_schedule": lambda _: 0.0, "clip_range": lambda _: 0.0}))
+        while len(_cache) > MAX_CACHED:  # analyses can drive dozens of checkpoints - don't keep them all in memory
+            _cache.pop(next(iter(_cache)))
     return _cache[key][1]
 
 
