@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field
 
 from .. import blocks as B
 from ..jobs import TaskContext, task
-from ..services.tracks import corners
+from ..services.tracks import corners, segment_geometry
 from .race import _make_car
 from racer import available_tracks, track_info
 
@@ -144,6 +144,14 @@ def sectors(p: Params, ctx: TaskContext) -> dict:
         return min(vals) if vals else np.nan
 
     blocks = []
+    blocks.append(B.track_map(
+        "Where the sectors are", p.track,
+        [B.map_layer("sectors", "3 sectors",
+                     [segment_geometry(p.track, a, b, n) for a, b, n in sec_bounds]),
+         B.map_layer("mini", f"{len(mini)} mini-sectors",
+                     [segment_geometry(p.track, a, b, n) for a, b, n in mini])],
+        "sectors are thirds of the track length; a mini-sector covers braking, corner and exit of one corner "
+        "(its boundaries lie in the middle of the straights)"))
     tiles = []
     for cid in entrants:
         laps_ok = [lap_time(cid, l) for l in range(p.laps) if lap_valid(cid, l) and np.isfinite(lap_time(cid, l))]

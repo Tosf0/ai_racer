@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import multiprocessing as mp
 import queue
+import signal
 import sys
 import threading
 import time
@@ -108,6 +109,9 @@ _w_cancel = None
 def _worker_init(q, cancel):
     global _w_queue, _w_cancel
     _w_queue, _w_cancel = q, cancel
+    # Ctrl+C in the console goes to every process of the group. The workers ignore it - the server stops them itself
+    # (JobManager.shutdown) - so that no KeyboardInterrupt tracebacks appear and a running job is not torn apart.
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
     try:
         import psutil
         try:  # training has priority
@@ -275,9 +279,17 @@ class JobManager:
         return self._pool_submit(_worker_call, fn_path, *args)
 
     def shutdown(self):
+        """Stops everything without waiting for running jobs: the worker processes are terminated (otherwise
+        the interpreter would wait for them at exit)."""
         self._stop.set()
+        workers = list((getattr(self.pool, "_processes", None) or {}).values())
         self.pool.shutdown(wait=False, cancel_futures=True)
         self.threads.shutdown(wait=False, cancel_futures=True)
+        for p in workers:
+            try:
+                p.terminate()
+            except Exception:
+                pass
         try:
             self._mgr.shutdown()
         except Exception:

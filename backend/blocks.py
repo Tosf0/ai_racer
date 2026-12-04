@@ -22,7 +22,7 @@ from __future__ import annotations
 
 from typing import Any
 
-BLOCK_TYPES = ("metrics", "table", "line_chart", "bar_list", "note", "lap_replay", "race_replay")
+BLOCK_TYPES = ("metrics", "table", "line_chart", "bar_list", "note", "lap_replay", "race_replay", "track_map")
 FORMATS = ("lap", "steps", "duration", "int", "float", "pct", "delta", "time", "text")
 TONES = ("purple", "green", "yellow", "good", "bad")  # table cell colours (purple/green/yellow like F1 timing)
 
@@ -78,6 +78,18 @@ def bar_list(title: str, items: list[dict], empty: str = "No data.", format: str
     """Horizontal bars (e.g. where cars went off most often). item = {"label", "value"}
     format = "count" (a count -> "12x") or any of FORMATS."""
     return {"type": "bar_list", "title": title, "items": items, "empty": empty, "format": format}
+
+
+def track_map(title: str, track: str, layers: list[dict], subtitle: str | None = None) -> dict:
+    """Map of the track with coloured segments (e.g. sectors). The frontend draws the track itself (from /api/tracks),
+    the block carries only the segments. layers = [layer(...)] - the user switches between them."""
+    return {"type": "track_map", "title": title, "subtitle": subtitle, "track": track, "layers": layers}
+
+
+def map_layer(id: str, label: str, segments: list[dict]) -> dict:
+    """A set of consecutive segments of the track. segment = {"label", "from", "to" (m), "path", "start"}
+    - see services.tracks.segment_geometry()."""
+    return {"id": id, "label": label, "segments": segments}
 
 
 def note(text: str, tone: str = "info") -> dict:

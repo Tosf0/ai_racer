@@ -162,6 +162,8 @@ select, input[type=number], input[type=text] { background: var(--surface-2); col
 .race-clock { font-size: 26px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .canvas-wrap { position: relative; height: min(70vh, 720px); border-radius: 8px; overflow: hidden; background: #13201a; }
 .canvas-wrap canvas { width: 100%; height: 100%; display: block; cursor: grab; }
+.canvas-wrap.map { height: min(62vh, 600px); }
+.canvas-wrap.map canvas { cursor: default; }
 .stage-empty { position: absolute; inset: 0; display: grid; place-items: center; color: var(--text-2); pointer-events: none; }
 .controls { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .controls input[type=range] { flex: 1; min-width: 120px; accent-color: var(--accent); }

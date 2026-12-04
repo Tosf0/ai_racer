@@ -28,7 +28,7 @@ from fastapi import Body, FastAPI, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import state
+from . import shutdown, state
 from .jobs import TASKS, TERMINAL, JobError, JobManager, load_tasks
 from .paths import FRONTEND_DIST, MODELS
 from .schemas import Entrant, JobInfo, References, TaskInfo, TaskResult
@@ -104,7 +104,7 @@ async def live(request: Request):
     async def gen():
         seen = {"runs": -1, "refs": -1, "jobs": -1}
         tick = 0
-        while not await request.is_disconnected():
+        while not shutdown.event.is_set() and not await request.is_disconnected():
             if tick % SYSTEM_EVERY_TICKS == 0:
                 yield sse("system", await asyncio.to_thread(system.system_stats))
             if tick % RUNS_EVERY_TICKS == 0:  # scanning the run files on disk is the only expensive check
@@ -229,7 +229,7 @@ async def job_stream(job_id: str, request: Request):
 
     async def gen():
         seen = -1
-        while not await request.is_disconnected():
+        while not shutdown.event.is_set() and not await request.is_disconnected():
             if j.version != seen:
                 seen = j.version
                 yield sse("job", j.info())

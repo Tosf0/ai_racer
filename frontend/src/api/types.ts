@@ -212,6 +212,31 @@ export interface NoteBlock {
   tone: 'info' | 'warning' | 'error'
 }
 
+export interface MapSegment {
+  label: string
+  /** distance from the start [m] */
+  from: number
+  to: number
+  /** centre line of the segment, world coordinates [m] */
+  path: [number, number][]
+  /** line across the track at the start of the segment: left and right edge */
+  start: [[number, number], [number, number]]
+}
+
+export interface MapLayer {
+  id: string
+  label: string
+  segments: MapSegment[]
+}
+
+export interface TrackMapBlock {
+  type: 'track_map'
+  title: string
+  subtitle: string | null
+  track: string
+  layers: MapLayer[]
+}
+
 export interface Generation {
   kind: 'gen' | 'best'
   step: number | null
@@ -274,6 +299,7 @@ export type Block =
   | NoteBlock
   | LapReplayBlock
   | RaceReplayBlock
+  | TrackMapBlock
 
 export interface TaskResult {
   title: string

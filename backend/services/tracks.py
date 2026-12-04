@@ -34,6 +34,18 @@ def corners(name: str) -> list[dict]:
             for k, c in enumerate(t.find_corners(CORNER_RADIUS))]
 
 
+def segment_geometry(name: str, a: float, b: float, label: str) -> dict:
+    """Segment of the track between distances a < b [m] from the start, for drawing a map: the centre line
+    ("path") and the line across the track at its start ("start" = left and right edge point)."""
+    t = load_track(name)
+    mid = [(float(x), float(y)) for s, (x, y) in zip(t.s, t.center) if a < s < b]
+    path = [t.point_at(a), *mid, t.point_at(min(b, t.length - 1e-6))]
+    i = int(np.searchsorted(t.s, a, side="right") - 1) % t.n
+    r = lambda p: [round(float(p[0]), 1), round(float(p[1]), 1)]
+    return {"label": label, "from": round(a, 1), "to": round(b, 1), "path": [r(p) for p in path],
+            "start": [r(t.left[i]), r(t.right[i])]}
+
+
 def corner_at(name: str, length: float, s: float) -> dict | None:
     """Which corner (or the braking zone before it) point s is in. None = straight."""
     best, best_d = None, float("inf")

@@ -10,6 +10,7 @@ import MetricsBlock from './MetricsBlock.vue'
 import NoteBlock from './NoteBlock.vue'
 import RaceReplayBlock from './RaceReplayBlock.vue'
 import TableBlock from './TableBlock.vue'
+import TrackMapBlock from './TrackMapBlock.vue'
 
 export const BLOCKS: Record<string, { component: Component; wide: boolean }> = {
   metrics: { component: MetricsBlock, wide: true },
@@ -19,4 +20,5 @@ export const BLOCKS: Record<string, { component: Component; wide: boolean }> = {
   note: { component: NoteBlock, wide: true },
   lap_replay: { component: LapReplayBlock, wide: true },
   race_replay: { component: RaceReplayBlock, wide: true },
+  track_map: { component: TrackMapBlock, wide: true },
 }
