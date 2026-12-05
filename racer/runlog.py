@@ -13,7 +13,14 @@ Fields common to every event:
   run_started   run, config{...all settings...}, env{library versions, computer}, pid, tb_dir
   metrics       step, values{"time/fps": 11400, "rollout/ep_rew_mean": 3.2, "train/entropy_loss": ...}
                 (after every learning batch, ~ every 1-2 s -> also serves as "training is alive")
-  eval          step, best (bool), tracks{<track>: {finished, lap_time, progress, reason, heldout, traj}}
+  eval          step, best (bool), score, tracks{<track>: {finished, lap_time, progress, reason, heldout, traj,
+                selects, ref, gap, runs, finish_rate}}
+                  (top-level fields = the lap from the start line)
+                  heldout  untrained track
+                  selects  counts for picking best_model (trained tracks + validation tracks; since v4)
+                  ref      Autopilot Pro time of the same lap [s]; gap = lap_time / ref - 1 (since v4)
+                  runs     [{start, finished, lap_time, progress, reason, ref, gap}] one lap from every start
+                           point (since v7); finish_rate = share of them finished
   checkpoint    step, path
   run_finished  status ("done" | "interrupted" | "error"), step, elapsed_s, error (only on error), models[]
 
@@ -25,12 +32,16 @@ from __future__ import annotations
 import json
 import os
 import time
+from collections import deque
 from datetime import datetime, timezone
 from pathlib import Path
 
 SCHEMA_VERSION = 1
 EVENTS_FILE = "events.jsonl"
 STALE_AFTER_S = 180  # no new event for this long and no run_finished -> training is no longer running (crash / kill)
+PAUSE_GAP_S = 120    # a gap between two events longer than this = training was paused (computer asleep, process
+                     # suspended) - it doesn't count into the active training time
+FPS_WINDOW_S = 60    # current speed = steps per second over the last minute of training
 
 RUN_STATUSES = ("running", "done", "interrupted", "error", "stopped")
 # running      running (the last event is fresh)
@@ -111,31 +122,59 @@ def make_metrics_writer(run_log: RunLog, skip_prefixes=("eval/",)):
     return JsonlMetricsWriter()
 
 
+def counts_for_selection(r: dict) -> bool:
+    """Does this test lap take part in picking best_model? Runs since v4 store it ("selects");
+    before, only the trained tracks counted (heldout = untrained = information only)."""
+    return r.get("selects", not r.get("heldout"))
+
+
+def _laps(r: dict) -> list[dict]:
+    """All test laps of one track: since v7 "runs" (one per start point), before only the lap itself."""
+    return r.get("runs") or [r]
+
+
+def n_laps(tracks: dict) -> int:
+    """How many test laps count for picking best_model."""
+    return sum(len(_laps(r)) for r in tracks.values() if counts_for_selection(r))
+
+
 def eval_score(tracks: dict) -> tuple:
-    """Ranking of test laps for picking best_model (held-out tracks don't count):
-    1) more tracks finished, 2) lower sum of times on the finished ones, 3) further on the unfinished."""
-    n_done, total_time, total_prog = 0, 0.0, 0.0
+    """Ranking of test laps for picking best_model (only tracks with counts_for_selection):
+    1) more laps finished (since v7 every track is driven from several start points - one lap per track made the
+       choice a lottery),
+    2) smaller mean gap to Autopilot Pro on the finished ones ("gap", fraction: 0.05 = 5 % slower) - every
+       lap weighs the same however long the track is; runs before v4 have no gap -> mean lap time instead,
+    3) further on the unfinished ones."""
+    n_done, gaps, total_prog = 0, [], 0.0
     for r in tracks.values():
-        if r.get("heldout"):
+        if not counts_for_selection(r):
             continue
-        if r["finished"]:
-            n_done += 1
-            total_time += r["lap_time"]
-        else:
-            total_prog += r["progress"]
-    return (n_done, -total_time, total_prog)
+        for x in _laps(r):
+            if x["finished"]:
+                n_done += 1
+                gaps.append(x["gap"] if x.get("gap") is not None else x["lap_time"])
+            else:
+                total_prog += x["progress"]
+    return (n_done, -(sum(gaps) / len(gaps)) if gaps else 0.0, total_prog)
 
 
 def format_eval(tracks: dict) -> str:
-    """One line for humans: 'Spa 2:03.200 | Monza went off track at 16 % | RedBullRing* 1:20.250'."""
+    """One line for humans: 'Spa 2:03.200 (+9.6 %) 3/3 | Monza went off track at 16 % 2/3 | RedBullRing* 1:20.250'.
+    * = untrained track; (test) / (info) = untrained / trained track that doesn't count for best_model;
+    k/n = laps finished from all start points (v7+).
+    The time / reason is the lap from the start line."""
     parts = []
     for t, r in tracks.items():
-        tag = "*" if r.get("heldout") else ""
+        tag = ("*" if r.get("heldout") else "") + (
+            "" if counts_for_selection(r) else " (test)" if r.get("heldout") else " (info)")
+        runs = f" {sum(x['finished'] for x in r['runs'])}/{len(r['runs'])}" if r.get("runs") else ""
         if r["finished"]:
             m, s = divmod(r["lap_time"], 60)
-            parts.append(f"{t}{tag} {int(m)}:{s:06.3f}")
+            gap = f" ({r['gap'] * 100:+.1f} %)" if r.get("gap") is not None else ""
+            parts.append(f"{t}{tag} {int(m)}:{s:06.3f}{gap}{runs}")
         else:
-            parts.append(f"{t}{tag} {normalize_reason(r.get('reason')) or 'did not finish'} at {r['progress'] * 100:.0f} %")
+            parts.append(f"{t}{tag} {normalize_reason(r.get('reason')) or 'did not finish'} at {r['progress'] * 100:.0f} %"
+                         f"{runs}")
     return " | ".join(parts)
 
 
@@ -178,10 +217,15 @@ class RunState:
         self.evals: list[dict] = []             # eval events
         self.checkpoints: list[dict] = []
         self.migrated = False
+        self.active_s = 0.0                     # training time without pauses
+        self.paused_s = 0.0                     # time the training stood (computer asleep...)
+        self._prev_t: float | None = None
+        self._pace: deque = deque(maxlen=400)   # (time, step) of recent "metrics" events -> current_fps()
 
     def apply(self, ev: dict):
         t = ev.get("type")
         self.last_ts = ev.get("ts", self.last_ts)
+        now = self._time(ev, reset=t == "run_started")
         if "step" in ev and isinstance(ev["step"], int):
             self.step = max(self.step, ev["step"])
         if t == "run_started":
@@ -191,6 +235,8 @@ class RunState:
         elif t == "metrics":
             for k, v in ev.get("values", {}).items():
                 self.metrics.setdefault(k, []).append([ev["step"], v])
+            if now is not None:
+                self._pace.append((now, ev["step"]))
         elif t == "eval":
             for r in ev.get("tracks", {}).values():  # old runs stored the reason in Czech
                 r["reason"] = normalize_reason(r.get("reason"))
@@ -199,6 +245,37 @@ class RunState:
             self.checkpoints.append(ev)
         elif t == "run_finished":
             self.finished = ev
+
+    def _time(self, ev: dict, reset: bool) -> float | None:
+        """Add the time since the previous event to the active (or paused) training time."""
+        try:
+            now = parse_ts(ev["ts"])
+        except (KeyError, TypeError, ValueError):
+            return None
+        if reset:
+            self.active_s = self.paused_s = 0.0
+            self._pace.clear()
+        elif self._prev_t is not None and now > self._prev_t:
+            dt = now - self._prev_t
+            if dt <= PAUSE_GAP_S:
+                self.active_s += dt
+            else:
+                self.paused_s += dt
+        self._prev_t = now
+        return now
+
+    def current_fps(self) -> float | None:
+        """Steps per second over the last FPS_WINDOW_S of training. (stable_baselines3's time/fps is the average
+        since the start - one pause, e.g. the computer asleep, drags it down for the rest of the run.)"""
+        if len(self._pace) < 2:
+            return None
+        t1, s1 = self._pace[-1]
+        t0, s0 = t1, s1
+        for t, s in reversed(self._pace):
+            if t1 - t > FPS_WINDOW_S or t0 - t > PAUSE_GAP_S:
+                break
+            t0, s0 = t, s
+        return (s1 - s0) / (t1 - t0) if t1 > t0 else None
 
     def status(self, now: float | None = None) -> str:
         if self.finished:

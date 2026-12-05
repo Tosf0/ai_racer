@@ -114,14 +114,19 @@ def summary(st: RunState) -> dict:
     cfg = st.config
     tr = cfg.get("tracks", {})
     heldout = tr.get("heldout", [])
-    tracks = tr.get("eval", []) + heldout
+    tracks = tr.get("eval", []) + tr.get("info", []) + heldout  # info = trained, tested for information (v7+)
     status = st.status()
     total = cfg.get("training", {}).get("total_steps") or 0
-    fps = _last(st.metrics.get("time/fps"), 0) or 0
+    # speed: running -> over the last minute; finished -> steps / active time. stable_baselines3's time/fps (average
+    # since the start, pauses included) only as a fallback for runs without timestamps.
+    sb3_fps = _last(st.metrics.get("time/fps"), 0) or 0
+    fps = (st.current_fps() if status == "running" else (st.step / st.active_s if st.active_s > 60 else None)) or sb3_fps
     started = parse_ts(st.started) if st.started else None
     last = parse_ts(st.last_ts) if st.last_ts else None
     elapsed = st.finished.get("elapsed_s") if st.finished and st.finished.get("elapsed_s") else (
         (last - started) if started and last else None)
+    if st.paused_s and elapsed:
+        elapsed = st.active_s  # without the pauses (computer asleep) - "Took" = how long the training really ran
     last_eval = st.evals[-1] if st.evals else None
     return {
         "name": st.name,
@@ -131,6 +136,7 @@ def summary(st: RunState) -> dict:
         "fps": fps,
         "eta_s": (total - st.step) / fps if status == "running" and fps > 0 else None,
         "elapsed_s": elapsed,
+        "paused_s": round(st.paused_s) if st.paused_s else None,
         "started": st.started,
         "updated": st.last_ts,
         "corner_markers": cfg.get("env", {}).get("corner_markers", True),
@@ -140,6 +146,7 @@ def summary(st: RunState) -> dict:
         "train_tracks": tr.get("train", []),
         "tracks": tracks,
         "heldout": heldout,
+        "validation": tr.get("validation", []),  # untrained tracks that pick best_model (since v4)
         "best": st.best_laps(),
         "last_eval": {"step": last_eval["step"], "tracks": last_eval["tracks"]} if last_eval else None,
         "n_evals": len(st.evals),
@@ -155,10 +162,10 @@ def legacy_summary(name: str, info: dict) -> dict:
     heldout = info.get("heldout_tracks", [])
     return {
         "name": name, "status": "running", "step": 0, "total_steps": info.get("total_steps", 0), "fps": 0,
-        "eta_s": None, "elapsed_s": None, "started": None, "updated": None,
+        "eta_s": None, "elapsed_s": None, "paused_s": None, "started": None, "updated": None,
         "corner_markers": info.get("corner_markers", True), "grip": info.get("grip", 1.0),
         "steer_mode": "fixed", "n_envs": info.get("n_envs"), "train_tracks": info.get("tracks", []),
-        "tracks": info.get("eval_tracks", []) + heldout, "heldout": heldout, "best": {}, "last_eval": None,
+        "tracks": info.get("eval_tracks", []) + heldout, "heldout": heldout, "validation": [], "best": {}, "last_eval": None,
         "n_evals": 0, "models": [], "error": None, "migrated": False, "legacy": True,
     }
 

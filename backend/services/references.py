@@ -7,24 +7,17 @@ import hashlib
 import json
 
 from ..paths import ROOT
-from racer import Autopilot, AutopilotPro, EnvConfig, RacingEnv, available_tracks
+from racer import Autopilot, AutopilotPro, autopilot_lap, available_tracks
 
 CACHE = ROOT / "models" / "_cache" / "autopilot_refs.json"
 
 BOTS = {"autopilot": ("Autopilot", Autopilot), "autopilot_pro": ("Autopilot Pro", AutopilotPro)}
-PRIORITY = ("Spa", "Monza", "RedBullRing", "Silverstone")  # training tracks first
+PRIORITY = ("Spa", "Monza", "RedBullRing", "Budapest", "Sakhir", "BrandsHatch", "Silverstone",
+            "Montreal")  # test tracks first, so the dashboard has their references soonest
 
 
 def bot_lap(track: str, cls) -> float | None:
-    cfg = EnvConfig(tracks=(track,), laps=1, random_start=False, offtrack="grass", max_time=600)
-    env = RacingEnv(cfg)
-    env.reset(options={"track": track, "start_s": 0.0})
-    pilot = cls(env.track, cfg.car)
-    done, info = False, {}
-    while not done:
-        _, _, term, trunc, info = env.step(pilot.act(env.car, env.pos))
-        done = term or trunc
-    return round(info["last_lap"], 3) if info.get("laps_done", 0) >= 1 else None
+    return autopilot_lap(track, cls)  # the same lap train.py uses as the reference for scoring test laps
 
 
 def compute_all() -> dict[str, dict[str, float]]:

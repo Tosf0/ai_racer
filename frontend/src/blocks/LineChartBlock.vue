@@ -10,6 +10,9 @@ const props = defineProps<{ block: LineChartBlock }>()
 const hidden = inject(HIDDEN_GROUPS, ref(new Set<string>()))
 const canvas = ref<HTMLCanvasElement>()
 const chart = shallowRef<Chart<'line'>>()
+// Series switched off by a click in the legend, by label. Chart.js keeps this state on its own dataset objects,
+// which are replaced on every data refresh (live training) - without this set they would all turn back on.
+const legendOff = new Set<string>()
 
 /** Axis labels: lap times without thousandths, percentages as whole %. */
 const tick = (a: Axis) => (v: number | string) => {
@@ -44,6 +47,7 @@ function datasets(): ChartDataset<'line', { x: number; y: number | null }[]>[] {
         spanGaps: false,
         borderDash: s.dashed ? [6, 4] : undefined,
         borderWidth: s.dashed ? 1.5 : 2,
+        hidden: legendOff.has(s.label),
       }
     })
 }
@@ -59,7 +63,18 @@ onMounted(() => {
       scales: { x: scale(x, { grace: 0 }), y: scale(y) },
       elements: { line: { borderWidth: 2, tension: 0.15 }, point: { radius: 0, hoverRadius: 5, hitRadius: 12 } },
       plugins: {
-        legend: { position: 'bottom', labels: { usePointStyle: true, pointStyle: 'line', boxWidth: 24, padding: 14 } },
+        legend: {
+          position: 'bottom',
+          labels: { usePointStyle: true, pointStyle: 'line', boxWidth: 24, padding: 14 },
+          onClick: (_e, item, legend) => {
+            const ds = legend.chart.data.datasets[item.datasetIndex!]
+            if (legendOff.has(item.text)) legendOff.delete(item.text)
+            else legendOff.add(item.text)
+            ds.hidden = legendOff.has(item.text)
+            legend.chart.getDatasetMeta(item.datasetIndex!).hidden = null as any  // let dataset.hidden decide
+            legend.chart.update('none')
+          },
+        },
         tooltip: {
           backgroundColor: '#222', borderColor: 'rgba(255,255,255,.12)', borderWidth: 1, padding: 10,
           titleColor: INK.text, bodyColor: INK.text,

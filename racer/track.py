@@ -147,6 +147,28 @@ class Track:
         order = np.argsort(d)[:count]
         return [(float(d[i]), cs[i]) for i in order]
 
+    CURV_GRID_M = 2.0  # resolution of the curvature lookahead [m]
+
+    def curvature_ahead(self, s: float, edges: tuple[float, ...]) -> np.ndarray:
+        """Track shape ahead of distance s: the track ahead is cut into bins 0-edges[0], edges[0]-edges[1], ... [m]
+        and for each bin the sharpest curvature in it is returned [1/m, + = left]. The sharpest, not a sample:
+        a short hairpin between two sample points must not disappear."""
+        key = tuple(edges)
+        cache = self.__dict__.setdefault("_ahead_cache", {})
+        if key not in cache:
+            if any(b - a < self.CURV_GRID_M for a, b in zip((0.0, *key), key)):
+                raise ValueError(f"lookahead bins must be at least {self.CURV_GRID_M} m long: {key}")
+            grid = np.arange(0.0, self.length, self.CURV_GRID_M)
+            k_grid = np.interp(grid, self.s, self.curvature, period=self.length)
+            steps = np.arange(1, int(key[-1] / self.CURV_GRID_M) + 1)  # grid points ahead of s
+            bins = np.searchsorted(np.array(key), steps * self.CURV_GRID_M, side="left")
+            starts = np.searchsorted(bins, np.arange(len(key)))       # first grid point of every bin
+            cache[key] = (k_grid, steps, starts)
+        k_grid, steps, starts = cache[key]
+        k = k_grid[(int(s % self.length / self.CURV_GRID_M) + steps) % len(k_grid)]
+        kmax, kmin = np.maximum.reduceat(k, starts), np.minimum.reduceat(k, starts)
+        return np.where(kmax >= -kmin, kmax, kmin)
+
     def boards(self, radius: float = 150.0, offset: float = 3.0):
         """Braking boards 300/200/100 m before corners, on the outside of the track.
         A board is placed only where the straight before the corner is long enough. Returns [(x, y, text)]."""

@@ -23,6 +23,12 @@ function delta(t: number | null | undefined, ref: number | undefined) {
   const d = t - ref
   return { good: d <= 0, text: `${d <= 0 ? '▼' : '▲'} ${d > 0 ? '+' : '−'}${Math.abs(d).toFixed(2)} s`, ref }
 }
+// untrained tracks: "validation" ones pick best_model too, the rest are a pure test
+const validation = computed(() => r.value.heldout.filter((t) => r.value.validation.includes(t)))
+const testOnly = computed(() => r.value.heldout.filter((t) => !r.value.validation.includes(t)))
+const heldTitle = (t: string) => (r.value.validation.includes(t)
+  ? ' – untrained track, counts for picking best_model'
+  : ' – untrained track, test only')
 const best = computed(() => r.value.tracks.map((t) => ({
   t,
   held: r.value.heldout.includes(t),
@@ -50,23 +56,28 @@ const best = computed(() => r.value.tracks.map((t) => ({
     </div>
     <div class="run-tracks">
       <span :title="r.train_tracks.map(trackName).join(', ')"><b>Training:</b> {{ trainTxt }}</span>
-      <span v-if="r.heldout.length"><b>Test only*:</b> {{ r.heldout.map(trackName).join(', ') }}</span>
+      <span v-if="validation.length" title="untrained, but they count for picking best_model">
+        <b>Validation*:</b> {{ validation.map(trackName).join(', ') }}</span>
+      <span v-if="testOnly.length"><b>Test only*:</b> {{ testOnly.map(trackName).join(', ') }}</span>
     </div>
     <div v-if="r.legacy" class="hint">Old log format – details will show up once the training finishes.</div>
     <div class="progress"><i :style="{ width: `${(pct * 100).toFixed(1)}%` }"></i></div>
     <div class="run-meta">
       <div class="stat"><div class="k">Steps (M)</div>
         <div class="v">{{ (r.step / 1e6).toFixed(2) }} <span class="muted" style="font-size: 12px">/ {{ +(r.total_steps / 1e6).toFixed(1) }}</span></div></div>
-      <div class="stat"><div class="k">Speed</div>
+      <div class="stat" :title="r.status === 'running' ? 'over the last minute' : 'average over the active training time'"><div class="k">Speed</div>
         <div class="v">{{ fmtInt(r.fps) }} <span class="muted" style="font-size: 12px">steps/s</span></div></div>
       <div class="stat"><div class="k">{{ r.status === 'running' ? 'Remaining' : 'Took' }}</div>
-        <div class="v">{{ fmtDur(r.status === 'running' ? r.eta_s : r.elapsed_s) }}</div></div>
+        <div class="v">{{ fmtDur(r.status === 'running' ? r.eta_s : r.elapsed_s) }}</div>
+        <div v-if="r.paused_s" class="muted" style="font-size: 11px"
+          title="the training stood this long (computer asleep or the process suspended) - not counted in the time">
+          + {{ fmtDur(r.paused_s) }} paused</div></div>
     </div>
     <div v-if="r.error" class="run-error">{{ r.error.split('\n').slice(-3).join('\n') }}</div>
     <div class="best">
       <div class="muted" style="font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em">Best lap (standing start)</div>
       <div v-for="b in best" :key="b.t" class="best-row">
-        <span class="muted" :title="trackLabel(b.t) + (b.held ? ' – untrained track, test only' : '')">{{ trackName(b.t) }}{{ b.held ? ' *' : '' }}</span>
+        <span class="muted" :title="trackLabel(b.t) + (b.held ? heldTitle(b.t) : '')">{{ trackName(b.t) }}{{ b.held ? ' *' : '' }}</span>
         <span class="t" :class="{ none: b.v == null }">{{ b.v == null ? 'not finished yet' : fmtLap(b.v) }}</span>
         <span class="deltas">
           <span v-for="x in b.deltas" :key="x.who" class="delta" :class="x.d!.good ? 'good' : 'bad'"

@@ -15,18 +15,25 @@ shows training progress, runs analyses and replays races between the trained mod
   [TUMFTM racetrack database](https://github.com/TUMFTM/racetrack-database) (LGPL-3.0).
 - **What the agent sees:** distance rays to the track edges, speed, slip, yaw rate, steering angle, heading
   relative to the track and grip usage. Optional "braking boards" add the distance, direction and sharpness
-  of the next corners.
+  of the next corners. Since v8 a curvature lookahead (`LOOKAHEAD` in `train.py`) adds the track shape
+  ahead: the track up to 300 m ahead is cut into 12 bins and each gives its sharpest curvature (+ left,
+  - right, log scale of the radius). The two boards summarise single corners, so v7 could not tell how they
+  follow each other: it crashed where a corner leads straight into a tighter one (Montreal T1-T2, Bahrain T10).
 - **What it controls:** steering and a single throttle/brake pedal. With `steer_mode="grip"` (the default for
   new runs) the steering range shrinks with speed, like power steering: full lock always means 1.5x the
   available grip, so the agent does not have to hit tiny fractions of the range at 300 km/h.
-- **Reward:** metres driven along the track minus elapsed time, so maximising reward means the fastest
-  lap. Leaving the track or stopping is penalised.
+- **Reward:** since v7 the time gained or lost against Autopilot Pro in every step (its flying-lap time
+  profile, `racer/reference.py`): 0 at Pro's pace, so a second counts the same in a hairpin and on a straight,
+  and over a lap the reward is Pro's lap time minus the agent's. Time is rewarded, not Pro's line, so the agent
+  may find a faster way. Up to v6: metres driven along the track minus elapsed time. Leaving the track or
+  stopping is penalised.
 - **Reference drivers:**
   - *Autopilot* follows the centre line, with speed computed from the corner radius.
   - *Autopilot Pro* drives a minimum-curvature racing line with a physics-based speed profile.
 - **Evaluation:** every 250k steps the agent drives a standing-start lap on the test tracks. The best
-  model is kept. Two tracks (Red Bull Ring, Silverstone) are never used for training, which shows
-  whether the agent can drive a track it has never seen.
+  model is kept. Four tracks are never used for training: two validation tracks (Red Bull Ring, Brands Hatch)
+  help pick the best model, two test tracks (Silverstone, Montreal) only show whether the agent can drive
+  a track it has never seen.
 
 ## Requirements
 
@@ -59,11 +66,22 @@ python selftest.py
 
 ```bash
 python train.py                                    # settings at the top of train.py
-python train.py --name my_run --tracks all         # train on all tracks except the held-out ones
+python train.py --name my_run --tracks Spa,Monza   # only some tracks (default: all except the held-out ones)
 python train.py --name no_boards --no-markers      # without braking boards
 ```
 
 On a 16-thread CPU, 20 M steps take about 30 minutes (28 parallel simulations, ~10k steps/s).
+
+**Picking `best_model`.** Every `EVAL_EVERY` steps the model drives test laps - every test track from three
+standing starts (start line, 1/3 and 2/3 of the lap; `EVAL_STARTS`), all of them at once. Tracks:
+the trained `EVAL_TRACKS` (Spa, Monza) and the validation tracks (`VALIDATION_TRACKS`: Red Bull Ring, Brands Hatch -
+never trained on) pick the model; `INFO_TRACKS` (Bahrain - trained, with the r 14 m hairpin T10) and the pure test
+tracks (Silverstone, Montreal) are information only. The best model is the one that
+1) finishes the most counting laps, 2) has the smallest mean gap to Autopilot Pro in % (so a long track does not
+outweigh a short one), 3) gets furthest on the unfinished ones. The dashboard shows the lap from the start line.
+History: up to v3 the sum of lap times on the trained tracks; v4/v5 one lap per track, one validation track
+(Red Bull Ring) and one test track (Silverstone); v5.1 4 + 2 of them and 19 training tracks; v6 Bahrain picked too -
+one lucky lap through its T10 decided the choice, hence 3 start points and Bahrain as information only in v7.
 
 **Hardware settings are per computer**, in `machine.toml` (not in git). Without it, `train.py` picks
 values from the CPU thread count. To tune a new computer:

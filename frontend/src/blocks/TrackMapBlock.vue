@@ -16,8 +16,13 @@ const hover = ref<number | null>(null)
 
 const layer = computed(() => props.block.layers.find((l) => l.id === layerId.value) ?? props.block.layers[0])
 const segments = computed(() => layer.value?.segments ?? [])
-// neighbouring segments always differ in colour; with an odd count the last one gets a third colour
-const colorOf = (i: number) => SERIES[i % SERIES.length]
+// colours repeat after SERIES.length segments; neighbours always differ - including the last and the first
+// segment, which meet at the finish line (if they would match, the last one takes the next colour)
+const colorOf = (i: number) => {
+  const n = segments.value.length
+  const k = i % SERIES.length
+  return SERIES[i === n - 1 && n > 1 && k === 0 ? 1 : k]
+}
 const showNames = computed(() => segments.value.length <= 4)
 const pill = (i: number, s: MapSegment) => (showNames.value ? s.label : String(i + 1))
 const km = (m: number) => (m / 1000).toFixed(2)

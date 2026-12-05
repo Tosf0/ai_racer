@@ -19,7 +19,7 @@ import psutil
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_FILE = ROOT / "machine.toml"
 PRIORITIES = ("normal", "below_normal", "idle")
-KEYS = ("n_envs", "device", "torch_threads", "priority", "cpu_cores")
+KEYS = ("n_envs", "device", "torch_threads", "priority", "cpu_cores", "keep_awake")
 
 
 # Memory per process, measured on Windows (RSS = physical RAM, commit = what counts against RAM + paging file).
@@ -76,6 +76,7 @@ def auto_resources() -> dict:
         "torch_threads": max(1, min(8, n // 2)),
         "priority": "normal",
         "cpu_cores": None,                     # None = all threads
+        "keep_awake": True,                    # the computer must not go to sleep while training runs
     }
 
 
@@ -103,10 +104,22 @@ def load_resources(path: str | Path | None = None) -> tuple[dict, str]:
     n_cpu = psutil.cpu_count() or 1
     if res["cpu_cores"] is not None and not 1 <= res["cpu_cores"] <= n_cpu:
         raise SystemExit(f"cpu_cores must be 1..{n_cpu} (or 0 = all)")
+    if not isinstance(res["keep_awake"], bool):
+        raise SystemExit(f"keep_awake must be true or false, not {res['keep_awake']!r}")
     res["n_envs"], note = fit_n_envs(res["n_envs"])
     if note:
         source += f" ({note})"
     return res, source
+
+
+def keep_awake() -> bool:
+    """Windows: the computer does not go to sleep while this process runs (the display may still turn off).
+    Nothing changes in the system settings - the request belongs to the calling thread and ends with the process.
+    Call it from the main thread. -> True when it was applied."""
+    if sys.platform != "win32":
+        return False
+    ES_CONTINUOUS, ES_SYSTEM_REQUIRED = 0x80000000, 0x00000001
+    return bool(ctypes.windll.kernel32.SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED))
 
 
 def machine_summary() -> str:

@@ -22,7 +22,7 @@ def main():
     args = ap.parse_args()
     import uvicorn
     url = f"http://localhost:{args.port}"
-    print(f"AI Racer dashboard: {url}   (API: {url}/docs, Ctrl+C = konec)")
+    print(f"AI Racer dashboard: {url}   (API: {url}/docs, Ctrl+C = quit)")
     if not args.no_browser:
         threading.Timer(1.5, lambda: webbrowser.open(url)).start()
     import asyncio

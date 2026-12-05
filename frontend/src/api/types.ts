@@ -9,6 +9,11 @@ export interface EvalTrack {
   reason: string | null
   heldout: boolean
   traj: string | null
+  /** counts for picking best_model (since v4; before: = !heldout) */
+  selects?: boolean
+  /** Autopilot Pro time of the same lap [s] and the gap to it (0.05 = 5 % slower) - since v4 */
+  ref?: number | null
+  gap?: number | null
 }
 
 export interface RunSummary {
@@ -18,7 +23,10 @@ export interface RunSummary {
   total_steps: number
   fps: number
   eta_s: number | null
+  /** training time without pauses */
   elapsed_s: number | null
+  /** how long the training stood (computer asleep...), null = never */
+  paused_s: number | null
   started: string | null
   updated: string | null
   corner_markers: boolean
@@ -29,6 +37,8 @@ export interface RunSummary {
   train_tracks: string[]
   tracks: string[]
   heldout: string[]
+  /** untrained tracks that still pick best_model (since v4) */
+  validation: string[]
   best: Record<string, number | null>
   last_eval: { step: number; tracks: Record<string, EvalTrack> } | null
   n_evals: number

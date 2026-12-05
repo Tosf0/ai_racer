@@ -15,8 +15,9 @@ const props = defineProps<{ block: LapReplayBlock }>()
 // sequential blue scale: early generations darker, late ones lighter
 const GEN_RAMP = ['#1757ac', '#1b64be', '#2370cd', '#257de0', '#338ced', '#519ced', '#6aabf1', '#84b9f3', '#9dc8f7', '#b6d5f8', '#cce3fd']
 const BEST_COLOR = '#e76624'
-const BEST_HINT = 'The model that training saved as the best. It is picked by ALL test tracks together ' +
-  '(first the number of finished tracks, then the sum of times), not just by this track – so it need not be the fastest on this track.'
+const BEST_HINT = 'The model that training saved as the best. It is picked by ALL selecting test tracks together ' +
+  '(first the number of finished tracks, then the mean gap to Autopilot Pro in % – before v4 the sum of times), ' +
+  'not just by this track – so it need not be the fastest on this track.'
 
 function rampColor(frac: number) {
   const x = Math.min(1, Math.max(0, frac)) * (GEN_RAMP.length - 1)

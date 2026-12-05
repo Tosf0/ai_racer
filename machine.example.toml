@@ -26,3 +26,7 @@ priority = "normal"
 
 # Train only on the last N CPU threads (0 = all). The rest stays free for other work.
 cpu_cores = 0
+
+# Keep the computer from going to sleep while training runs (Windows; the display may still turn off).
+# Only for the time of the training - no system setting is changed. A sleeping computer pauses the training.
+keep_awake = true

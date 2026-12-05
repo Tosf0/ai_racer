@@ -5,12 +5,20 @@ Observation (what the car "sees") - a vector of numbers:
   - speed, lateral slip, yaw rate, wheel angle,
     angle to the track direction, grip usage, track grip (weather)
   - (switch corner_markers) "braking boards": distance, direction and sharpness of the next corners
+  - (lookahead, since v8) track shape ahead: the sharpest curvature in each distance bin ahead of the car
+    (+ left / - right) - shows how corners follow each other (e.g. a fast corner straight into a hairpin)
 
 Action: [steering (-1 right .. +1 left), pedal (-1 brake .. +1 throttle)]
 
-Reward per step:  per_meter * metres driven along the track  -  per_second * elapsed time
-  -> sum over a lap = per_meter * track length - per_second * lap time
-  -> maximising the reward = driving the fastest possible lap
+Reward per step (RewardConfig.mode):
+  "progress" (up to v6):  per_meter * metres driven along the track  -  per_second * elapsed time
+     -> sum over a lap = per_meter * track length - per_second * lap time
+     -> maximising the reward = driving the fastest possible lap. But per step it is proportional to the speed:
+        a slow hairpin "pays" little either way, so time lost there hurts the agent less than on a straight.
+  "pro_time" (since v7):  per_pro_second * (time Autopilot Pro needs for the metres just driven - dt)
+     -> 0 at Pro's pace, + when faster, - when slower; every second counts the same in a hairpin and on a straight
+     -> sum over a lap = per_pro_second * (Pro's lap time - own lap time). Time, not Pro's line, is rewarded,
+        so the agent may find a faster way than Pro. (racer/reference.py)
   + penalty for leaving the track (otherwise ending the run by crashing could "pay off")
   + penalty for stopping (otherwise stopping before a hard corner would pay off)
 """
@@ -21,6 +29,7 @@ import numpy as np
 from gymnasium import spaces
 
 from .car import Car, CarParams
+from .reference import pro_time_between
 from .track import Track, available_tracks, wrap_angle
 
 _TRACK_CACHE: dict[str, Track] = {}
@@ -34,6 +43,8 @@ def load_track(name: str) -> Track:
 
 @dataclass
 class RewardConfig:
+    mode: str = "progress"      # "progress" (per_meter / per_second, up to v6) | "pro_time" (since v7, see top)
+    per_pro_second: float = 1.0 # pro_time: reward per second gained on Autopilot Pro (- per second lost)
     per_meter: float = 0.01     # reward for every metre driven along the track
     per_second: float = 0.1     # penalty for every second (pushes for speed)
     crash: float = 20.0         # penalty for leaving the track / driving the wrong way
@@ -60,6 +71,10 @@ class EnvConfig:
     corner_count: int = 2           # how many corners ahead it knows about
     corner_range: float = 500.0     # distance from which it "sees" a corner [m] (further = 1.0)
     corner_radius: float = 150.0    # what a corner is: a section with a radius smaller than this [m]
+    corner_sharpness: str = "log"   # how the corner radius is encoded, see corner_sharpness():
+                                    # "log" (since v6) or "linear25" (up to v5.1 - all hairpins r<=25 m look the same)
+    lookahead: tuple[float, ...] = ()  # track shape ahead: bin edges [m] (e.g. 10, 20, ... 300), per bin the
+                                    # sharpest curvature (see curvature_obs); () = off (runs up to v7)
     dt: float = 0.05                # how often the agent decides [s] (20x per second)
     substeps: int = 3               # physics steps between decisions
     reward: RewardConfig = field(default_factory=RewardConfig)
@@ -68,11 +83,39 @@ class EnvConfig:
 
 def run_env_kwargs(run_env: dict | None) -> dict:
     """Environment settings the model was trained with (config["env"] from run_started) -> EnvConfig args.
-    A model must drive with the same boards and the same steering, otherwise it gets different observations.
-    Older runs have no steer_mode key = "fixed"."""
+    A model must drive with the same boards, steering and corner encoding, otherwise it gets different observations.
+    Older runs have no steer_mode key = "fixed", no corner_sharpness key = "linear25", no lookahead key = off."""
     run_env = run_env or {}
     return {"corner_markers": run_env.get("corner_markers", True),
+            "corner_sharpness": run_env.get("corner_sharpness", "linear25"),
+            "lookahead": tuple(run_env.get("lookahead", ())),
             "car": CarParams(steer_mode=run_env.get("steer_mode", "fixed"))}
+
+
+SHARP_R_MIN, SHARP_R_MAX = 10.0, 150.0  # "log" sharpness: r 10 m -> 1, r 150 m (= corner_radius) -> 0
+
+
+def corner_sharpness(radius: float, mode: str = "log") -> float:
+    """Corner radius -> 0..1 for the observation (1 = tightest).
+    log       log scale between 10 and 150 m: r 14 -> 0.88, 25 -> 0.66, 50 -> 0.41, 100 -> 0.15. The possible
+              corner speed goes with sqrt(r), so equal ratios of radius get equal steps - hairpins stay distinct.
+    linear25  25 / r, at most 1 (runs up to v5.1): every corner tighter than 25 m reads as 1.0 (97 of 374 corners)."""
+    if mode == "linear25":
+        return min(25.0 / radius, 1.0)
+    if mode == "log":
+        x = np.log(SHARP_R_MAX / max(radius, 1e-3)) / np.log(SHARP_R_MAX / SHARP_R_MIN)
+        return float(np.clip(x, 0.0, 1.0))
+    raise ValueError(f"unknown corner_sharpness {mode!r}")
+
+
+CURV_R_MIN, CURV_R_MAX = 10.0, 500.0  # lookahead: r 10 m -> ±1, r >= 500 m (straight) -> 0
+
+
+def curvature_obs(k: np.ndarray) -> np.ndarray:
+    """Curvature [1/m] -> -1..1 for the lookahead (+ left, - right), log scale of the radius like the boards:
+    r 500 -> 0, 150 -> 0.31, 50 -> 0.59, 25 -> 0.77, 14 -> 0.91, 10 -> 1. Straight and nearly straight = 0."""
+    x = np.log(np.maximum(np.abs(k), 1e-9) * CURV_R_MAX) / np.log(CURV_R_MAX / CURV_R_MIN)
+    return np.sign(k) * np.clip(x, 0.0, 1.0)
 
 
 GRASS_GRIP = 0.5     # grass grip relative to asphalt
@@ -89,7 +132,8 @@ class RacingEnv(gym.Env):
                 raise ValueError(f"Track '{t}' does not exist. Available: {available_tracks()}")
         self.render_mode = render_mode
         self.ray_angles = np.radians(self.cfg.ray_angles_deg)
-        n_obs = len(self.ray_angles) + 7 + (3 * self.cfg.corner_count if self.cfg.corner_markers else 0)
+        n_obs = (len(self.ray_angles) + 7 + (3 * self.cfg.corner_count if self.cfg.corner_markers else 0)
+                 + len(self.cfg.lookahead))
         self.observation_space = spaces.Box(-2.0, 2.0, shape=(n_obs,), dtype=np.float32)
         self.action_space = spaces.Box(-1.0, 1.0, shape=(2,), dtype=np.float32)
         self.car = Car(self.cfg.car)
@@ -115,6 +159,12 @@ class RacingEnv(gym.Env):
         pos0 = t.project(p0)
         self.car.reset(p0[0], p0[1], pos0.heading, speed=float(options.get("start_speed", 0.0)))
         self.pos = pos0
+        self._pro = None
+        if self.cfg.reward.mode == "pro_time":
+            from .reference import pro_time_profile
+            self._pro = pro_time_profile(name, self.cfg.grip)
+        elif self.cfg.reward.mode != "progress":
+            raise ValueError(f"unknown reward mode {self.cfg.reward.mode!r}")
         self.time = 0.0
         self.progress = 0.0          # distance along the track since the start [m] (backwards = negative)
         self.lap_start_time = 0.0
@@ -136,6 +186,7 @@ class RacingEnv(gym.Env):
             car.step(steer, pedal, sub_dt, grip=grip, extra_drag=GRASS_DRAG if grass else 0.0)
 
         new_pos = t.project(car.pos, hint=self.pos.idx)
+        old_s = self.pos.s
         ds = new_pos.s - self.pos.s
         if ds < -t.length / 2:
             ds += t.length
@@ -150,7 +201,10 @@ class RacingEnv(gym.Env):
         self.offtrack = new_pos.lateral > new_pos.w_left + half_w or new_pos.lateral < -(new_pos.w_right + half_w)
 
         r = cfg.reward
-        reward = r.per_meter * ds - r.per_second * cfg.dt
+        if self._pro is not None:  # time gained (+) or lost (-) on Autopilot Pro in this step
+            reward = r.per_pro_second * (pro_time_between(self._pro, old_s, new_pos.s, ds) - cfg.dt)
+        else:
+            reward = r.per_meter * ds - r.per_second * cfg.dt
         terminated = truncated = False
         lap_completed = False
 
@@ -206,19 +260,22 @@ class RacingEnv(gym.Env):
         ]
         if cfg.corner_markers:
             extra += self._corner_obs()
+        if cfg.lookahead:
+            extra += curvature_obs(self.track.curvature_ahead(self.pos.s, cfg.lookahead)).tolist()
         obs = np.concatenate([d / cfg.ray_range, extra]).astype(np.float32)
         return np.clip(obs, -2.0, 2.0)
 
     def _corner_obs(self) -> list[float]:
         """For each of the next corners: [distance (0 = in it, 1 = far), direction (+1 left / -1 right),
-        sharpness (1 = hairpin r<=25 m, 0.25 = r 100 m)]. The AI has to work out the speed itself (incl. grip)."""
+        sharpness (see corner_sharpness)]. The AI has to work out the speed itself (incl. grip)."""
         cfg = self.cfg
         out = []
         nxt = self.track.next_corners(self.pos.s, cfg.corner_count, cfg.corner_radius)
         for k in range(cfg.corner_count):
             if k < len(nxt):
                 dist, c = nxt[k]
-                out += [min(dist / cfg.corner_range, 1.0), float(c.direction), min(25.0 / c.min_radius, 1.0)]
+                out += [min(dist / cfg.corner_range, 1.0), float(c.direction),
+                        corner_sharpness(c.min_radius, cfg.corner_sharpness)]
             else:
                 out += [1.0, 0.0, 0.0]
         return out
